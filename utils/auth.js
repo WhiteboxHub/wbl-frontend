@@ -131,7 +131,7 @@ export const getUserTeamRole = (token = null) => {
 
   if (decoded.role) {
     const roleLower = decoded.role.toLowerCase();
-    if (["admin", "employee", "candidate"].includes(roleLower)) {
+    if (["admin", "employee", "candidate", "guest"].includes(roleLower)) {
       return roleLower;
     }
   }

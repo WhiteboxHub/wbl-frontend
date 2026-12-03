@@ -127,11 +127,13 @@ const RoleRenderer = (params: any) => {
   let displayRole = "Candidate";
   if (rawRole === "admin") displayRole = "Admin";
   if (rawRole === "employee") displayRole = "Employee";
+  if (rawRole === "guest") displayRole = "Guest";
   
   const map: Record<string, string> = {
     admin: "bg-indigo-100 text-indigo-800",
     employee: "bg-emerald-100 text-emerald-800",
     candidate: "bg-gray-100 text-gray-800",
+    guest: "bg-amber-100 text-amber-800",
   };
   return <Badge className={map[rawRole] ?? "bg-gray-200 text-gray-700"}>{rawRole ? displayRole : "Select Role"}</Badge>;
 };
@@ -335,7 +337,7 @@ export default function AuthUsersPage() {
       cellRenderer: RoleRenderer, 
       cellEditor: 'agSelectCellEditor',
       cellEditorParams: {
-        values: ['Select Role', 'Admin', 'Employee', 'Candidate']
+        values: ['Select Role', 'Admin', 'Employee', 'Candidate', 'Guest']
       },
       valueGetter: (params) => {
         if (!params.data || !params.data.role) return 'Select Role';
@@ -343,6 +345,7 @@ export default function AuthUsersPage() {
         if (r === 'admin') return 'Admin';
         if (r === 'employee') return 'Employee';
         if (r === 'candidate') return 'Candidate';
+        if (r === 'guest') return 'Guest';
         return params.data.role; // fallback
       },
       valueSetter: (params) => {

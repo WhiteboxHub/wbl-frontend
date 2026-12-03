@@ -209,7 +209,7 @@ const Header = ({
                     </li>
                   )}
 
-                  {isAuthenticated && (
+                  {isAuthenticated && userRole && (
                     <li className="lg:hidden">
                       <button
                         onClick={() => {
@@ -218,7 +218,7 @@ const Header = ({
                         }}
                         className="my-3 block w-full rounded-3xl bg-gradient-to-tl from-indigo-900 to-purple-400 px-3 py-2 text-center text-sm font-bold text-white hover:bg-gradient-to-br sm:text-base"
                       >
-                        {userRole === "candidate" ? "My App" : "Dashboard"}
+                        {userRole === "candidate" || userRole === "guest" ? "My App" : "Dashboard"}
                       </button>
                     </li>
                   )}
@@ -277,13 +277,15 @@ const Header = ({
                     </Link>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={display_user_dashboard}
-                    className="inline-flex items-center justify-center h-12 px-7 text-sm font-bold text-white lg:text-base whitespace-nowrap rounded-xl bg-gradient-to-br from-indigo-900 to-purple-400 hover:bg-gradient-to-tl transition duration-300 shadow-sm hover:shadow cursor-pointer"
-                  >
-                    {userRole === "candidate" ? "My App" : "Dashboard"}
-                  </button>
+                  {userRole && (
+                    <button
+                      type="button"
+                      onClick={display_user_dashboard}
+                      className="inline-flex items-center justify-center h-12 px-7 text-sm font-bold text-white lg:text-base whitespace-nowrap rounded-xl bg-gradient-to-br from-indigo-900 to-purple-400 hover:bg-gradient-to-tl transition duration-300 shadow-sm hover:shadow cursor-pointer"
+                    >
+                      {userRole === "candidate" || userRole === "guest" ? "My App" : "Dashboard"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleLogout}
