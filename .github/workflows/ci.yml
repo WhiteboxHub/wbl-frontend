@@ -27,7 +27,7 @@ jobs:
 
   playwright-regression:
     name: Playwright UI Grid Regression
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Only block PRs — allow pushes to dev to still land (but still report status)
     continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
