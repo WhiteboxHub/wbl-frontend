@@ -172,7 +172,7 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     AWSBedrock: ["Claude", "Llama", "Nova", "Titan", "Mistral", "Cohere", "AI21"],
     VertexAI: ["Gemini", "Claude", "Llama", "Mistral", "Imagen"],
     OpenRouter: [
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "fish-audio/transcribe-2-pro:free",
         "google/gemma-4-26b-a4b-it:free",
     ],
     HuggingFace: ["Llama", "Qwen", "Mistral", "Gemma", "Falcon", "Phi", "DeepSeek", "FLAN-T5"],
@@ -1126,7 +1126,7 @@ export function CandidateLlmKeysPanel({
                                         {editRow
                                             ? "Update this key’s provider, model, or speech settings. Leave the API key blank to keep the current value."
                                             : modalMode === "free"
-                                                ? "Free models (NVIDIA & Google) run through OpenRouter. Create a free key and paste it below."
+                                                ? "Free models (Fish Audio & Google Gemma) run through OpenRouter. Create a free key and paste it below."
                                                 : "Add another API key. Existing keys are kept."}
                                     </DialogDescription>
                                 </DialogHeader>
@@ -1183,21 +1183,22 @@ export function CandidateLlmKeysPanel({
 
                                         <div className="min-w-0">
                                             <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                                Model
+                                                Models
                                             </Label>
-                                            <Select
-                                                value={formModel}
-                                                onValueChange={setFormModel}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="Select free model" />
+                                            <Select value="free-bundle" onValueChange={() => {}}>
+                                                <SelectTrigger className="mt-1 h-9 w-full bg-gray-50 dark:bg-gray-800/70">
+                                                    <SelectValue placeholder="Fish Audio & Google Gemma" />
                                                 </SelectTrigger>
-                                                <SelectContent nativeScroll>
-                                                    {MODELS_BY_PROVIDER.OpenRouter.map((m) => (
-                                                        <SelectItem key={m} value={m}>
-                                                            {m}
-                                                        </SelectItem>
-                                                    ))}
+                                                <SelectContent>
+                                                    <SelectItem value="free-bundle" className="hidden">
+                                                        Fish Audio & Google Gemma
+                                                    </SelectItem>
+                                                    <SelectItem value="fish-audio/transcribe-2-pro:free" disabled>
+                                                        fish-audio/transcribe-2-pro:free (Transcript)
+                                                    </SelectItem>
+                                                    <SelectItem value="google/gemma-4-26b-a4b-it:free" disabled>
+                                                        google/gemma-4-26b-a4b-it:free (Evaluation)
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
