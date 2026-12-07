@@ -79,8 +79,8 @@ export default function UserDashboardPage({ params }: { params: { tab?: string[]
     : "overview";
 
   React.useEffect(() => {
-    // If regular user (not candidate/employee), load profile
-    if (isAuthenticated && userRole && !["employee", "candidate"].includes(userRole)) {
+    // If regular user (not candidate/employee/guest), load profile
+    if (isAuthenticated && userRole && !["employee", "candidate", "guest"].includes(userRole)) {
       loadUserProfile();
     }
   }, [isAuthenticated, userRole]);
@@ -141,6 +141,25 @@ export default function UserDashboardPage({ params }: { params: { tab?: string[]
     }
   }, [mounted, isAuthenticated]);
 
+  const isGuestAllowedTab = React.useMemo(() => {
+    const normalized = currentTab.toLowerCase();
+    return (
+      normalized === "career-hub/my-resume" ||
+      normalized === "my-resume" ||
+      normalized === "my-llm-setup" ||
+      normalized === "ai-prep" ||
+      normalized === "aiprep" ||
+      normalized.startsWith("ai-prep/") ||
+      normalized.startsWith("aiprep/")
+    );
+  }, [currentTab]);
+
+  React.useEffect(() => {
+    if (mounted && isAuthenticated && userRole === "guest" && !isGuestAllowedTab) {
+      router.replace("/user_dashboard/career-hub/my-resume");
+    }
+  }, [mounted, isAuthenticated, userRole, isGuestAllowedTab, router]);
+
   if (!mounted) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
@@ -167,6 +186,12 @@ export default function UserDashboardPage({ params }: { params: { tab?: string[]
   }
 
   // Render Role-Based Dashboards
+  if (userRole === "guest") {
+    if (!isGuestAllowedTab) {
+      return null;
+    }
+    return <CandidateDashboardWithSetupCheck currentTab={currentTab} />;
+  }
   if (userRole === "employee" || userRole === "admin") {
     const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const cid = searchParams?.get("candidateId");

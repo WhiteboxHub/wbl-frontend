@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isAuthenticated } from "@/utils/auth";
+import { useAuth } from "@/utils/AuthContext";
 import Layout from "@/components/Common/Layout";
 import ResourcesTable from "@/components/Common/resourcesTable";
 import CourseNavigation from "@/components/Common/CourseNavigation";
@@ -34,6 +35,8 @@ type ComponentType =
 export default function PresentationPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { userRole } = useAuth();
+  const isGuest = userRole === "guest";
 
   const [course, setCourse] = useState("ML");
   const [loading, setLoading] = useState(true);
@@ -60,7 +63,12 @@ export default function PresentationPage() {
     { type: "Git Repo's", label: "Git Repo's", icon: Github },
   ];
 
+  const visibleButtons = isGuest
+    ? buttons.filter((b) => b.type === "Presentations" || b.type === "Git Repo's")
+    : buttons;
+
   const handleButtonClick = (component: ComponentType) => {
+    if (isGuest && component !== "Presentations" && component !== "Git Repo's") return;
     setActiveComponent(component);
   };
 
@@ -119,7 +127,7 @@ export default function PresentationPage() {
           {/* SIDEBAR */}
           <div className="mt-10 flex justify-center sm:w-1/4">
             <div className="flex flex-col">
-              {buttons.map(({ type, label, icon: Icon }) => {
+              {visibleButtons.map(({ type, label, icon: Icon }) => {
                 const isActive = activeComponent === type;
 
                 return (
@@ -152,7 +160,10 @@ export default function PresentationPage() {
 
           {/* CONTENT */}
           <div className="mt-10 flex justify-center sm:-mt-10 sm:w-4/5">
-            <ResourcesTable course={course} type={activeComponent} />
+            <ResourcesTable
+              course={course}
+              type={isGuest && activeComponent !== "Git Repo's" ? "Presentations" : activeComponent}
+            />
           </div>
         </section>
       </main>

@@ -92,7 +92,7 @@ export const aiPrepApi = {
   getReadiness: async (candidateId?: string | number): Promise<ReadinessCheck> => {
     let cid = candidateId;
     if (!cid || cid === "me") {
-      cid = (await fetchAndCacheCandidateId()) || resolveCandidateId(undefined, "1");
+      cid = (await fetchAndCacheCandidateId()) || resolveCandidateId(undefined, "me");
     }
     const cacheKey = String(cid);
     const now = Date.now();

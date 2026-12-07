@@ -390,6 +390,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
     const router = useRouter();
     const pathname = usePathname();
     const { userRole } = useAuth() as { userRole: string };
+    const isGuest = userRole === "guest";
 
     const getLocalTodayString = () => {
         const d = new Date();
@@ -447,6 +448,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
     const [totalJobBoardClickCount, setTotalJobBoardClickCount] = useState<number>(0);
 
     const loadTodayClickSummary = useCallback(async () => {
+        if (userRole === "guest") return;
         try {
             const token = localStorage.getItem("access_token") || localStorage.getItem("token");
             const response: any = await apiFetch("candidates/job-clicks/today", {
@@ -461,9 +463,10 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         } catch (err) {
             // Silently handled
         }
-    }, []);
+    }, [userRole]);
 
     const loadTotalClickSummary = useCallback(async () => {
+        if (userRole === "guest") return;
         try {
             const token = localStorage.getItem("access_token") || localStorage.getItem("token");
             const response: any = await apiFetch("candidates/job-clicks/total", {
@@ -478,7 +481,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         } catch (err) {
             // Silently handled
         }
-    }, []);
+    }, [userRole]);
 
     const handleJobClick = useCallback((rawJobId: any, url: string) => {
         let jobListingId = Number(rawJobId);
@@ -1170,11 +1173,16 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
     const handleInlineUpload = async (fileToUpload: File) => {
         setResumeUploadLoading(true);
-        const token = typeof window !== "undefined" ? localStorage.getItem("access_token") || "" : "";
+        const token = typeof window !== "undefined" ? (localStorage.getItem("access_token") || localStorage.getItem("token") || "") : "";
         const backendUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
-        const uploadUrl = backendUrl.endsWith("/api")
-            ? `${backendUrl}/candidates/${candidateId}/marketing/upload-resume`
-            : `${backendUrl}/api/candidates/${candidateId}/marketing/upload-resume`;
+        const setupResumeUrl = backendUrl.endsWith("/api")
+            ? `${backendUrl}/setup/resume`
+            : `${backendUrl}/api/setup/resume`;
+        const uploadUrl = isGuest
+            ? setupResumeUrl
+            : backendUrl.endsWith("/api")
+                ? `${backendUrl}/candidates/${candidateId}/marketing/upload-resume`
+                : `${backendUrl}/api/candidates/${candidateId}/marketing/upload-resume`;
 
         const formData = new FormData();
         formData.append("file", fileToUpload);
@@ -1193,19 +1201,24 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 throw new Error(errorData.detail || "Failed to upload resume");
             }
 
+            const uploadData = await response.json().catch(() => ({}));
             toast.success("Resume uploaded successfully!");
             setResumeFile(fileToUpload);
-            setShowTemplates(false);
             setupApi.clearCache?.();
             setSetupStatus(prev => {
                 const base = prev || { resume_uploaded: false, api_keys_configured: false, setup_complete: false };
                 return {
                     ...base,
                     has_binary_resume: true,
-                    binary_resume_filename: fileToUpload.name,
+                    binary_resume_filename: uploadData.file_name || fileToUpload.name,
                     resume_uploaded: true
                 };
             });
+            if (isGuest) {
+                setShowTemplates(true);
+            } else {
+                setShowTemplates(false);
+            }
 
             // Reload setup summary to fetch parsed JSON immediately
             try {
@@ -1221,6 +1234,9 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 });
                 if (resSummary.ok) {
                     const dataSummary = await resSummary.json();
+                    if (dataSummary.session_id) {
+                        localStorage.setItem("prep_token", dataSummary.session_id);
+                    }
                     if (dataSummary.summary) {
                         setPrefetchedSession({ sessionId: dataSummary.session_id, summaryData: dataSummary.summary });
                     }
@@ -1268,16 +1284,18 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 throw new Error(errData.detail || "Failed to update resume JSON on server.");
             }
 
-            // Persist to primary database
-            const cid = candidateId || await getCandidateId();
-            if (cid) {
-                try {
-                    await apiFetch(`candidates/${cid}`, {
-                        method: "PUT",
-                        body: { candidate_json: parsed },
-                    });
-                } catch (dbErr) {
-                    console.warn("Failed to persist resume JSON to primary database:", dbErr);
+            // Persist to primary database for enrolled Candidates (Guests store exclusively in guest_resumes)
+            if (!isGuest) {
+                const cid = candidateId || await getCandidateId();
+                if (cid) {
+                    try {
+                        await apiFetch(`candidates/${cid}`, {
+                            method: "PUT",
+                            body: { candidate_json: parsed },
+                        });
+                    } catch (dbErr) {
+                        console.warn("Failed to persist resume JSON to primary database:", dbErr);
+                    }
                 }
             }
 
@@ -1428,7 +1446,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         const accessToken = typeof window !== "undefined" ? (localStorage.getItem("access_token") || localStorage.getItem("token")) : null;
 
         // If candidateId or tokens are not yet available, don't fire blind/stale requests
-        if (!candidateId || !prepToken || !accessToken) {
+        if ((!candidateId && !isGuest) || !prepToken || !accessToken) {
             return {
                 resume_uploaded: false,
                 api_keys_configured: hasValidDefaultKey || hasAnyKeyInBackend,
@@ -2196,6 +2214,15 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             }
 
             const profile = await loadUserProfile();
+            if (userRole === "guest") {
+                const guestUid = profile?.authuser_id ?? profile?.id ?? null;
+                if (guestUid) {
+                    setCandidateId(Number(guestUid));
+                }
+                setShowOnboarding(false);
+                setError(null);
+                return;
+            }
             const id = await getCandidateId();
             setCandidateId(id);
 
@@ -2236,6 +2263,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
             const status = fullProfile?.enrollment?.agreement || 'N';
             setAgreementStatus(status);
+            const enrollmentStatus = (fullProfile?.enrollment?.enrollment_status || '').toLowerCase();
+            const isEnrollmentCompleted = enrollmentStatus === 'completed';
 
             const onboardingSubmittedAt = fullProfile?.enrollment?.onboarding_doc_submitted_at || null;
             setOnboardingDocSubmittedAt(onboardingSubmittedAt);
@@ -2276,7 +2305,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                     setShowOnboarding(false);
                 }
             } else {
-                if (isMissingRequiredFields) {
+                if (isMissingRequiredFields && !isEnrollmentCompleted) {
                     setShowOnboarding(true);
                 } else {
                     setShowOnboarding(false);
@@ -2307,7 +2336,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             setLoading(false);
             isFetchingDashboardRef.current = false;
         }
-    }, [router, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
+    }, [router, userRole, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
 
     useEffect(() => {
         if (data && activeTab === 'my-sessions') {
@@ -2329,16 +2358,20 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
     }, [data?.candidate_stats, todayClickSummary]);
 
     useEffect(() => {
-        if (activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub') {
+        if (isGuest && ['overview', 'career-hub', 'my-sessions', 'job-board', 'my-applications', 'my-interviews', 'my-llm-key', 'wbl-smartprep'].includes(activeTab)) {
+            goToTab('career-hub/my-resume');
+            return;
+        }
+        if (!isGuest && (activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub')) {
             void loadTodayClickSummary();
         }
-        if (activeTab === 'my-applications' || activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub') {
+        if (!isGuest && (activeTab === 'my-applications' || activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub')) {
             void loadTotalClickSummary();
         }
-        if (activeTab === 'job-board' && positions.length === 0) {
+        if (!isGuest && activeTab === 'job-board' && positions.length === 0) {
             loadPositions();
         }
-        if ((activeTab === 'my-resume' || activeTab === 'career-hub') && candidateId) {
+        if ((activeTab === 'my-resume' || activeTab === 'career-hub') && (candidateId || isGuest)) {
             const run = async () => {
                 try {
                     const token = localStorage.getItem("access_token") || "";
@@ -2381,7 +2414,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
 
 
-    }, [activeTab, candidateId, setPrefetchedSession, setSetupStatus, loadPositions]);
+    }, [activeTab, candidateId, isGuest, setPrefetchedSession, setSetupStatus, loadPositions]);
 
 
     useEffect(() => {
@@ -2398,27 +2431,52 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         };
     }, [isProfileOpen]);
 
+    const prevIsGuestRef = useRef(isGuest);
+    useEffect(() => {
+        if (prevIsGuestRef.current && !isGuest) {
+            // Reset guest-scoped dashboard/prep caches cleanly on live Guest -> Candidate upgrade
+            try {
+                const prepTok = localStorage.getItem("prep_token") || "";
+                if (prepTok.startsWith("guest-")) {
+                    localStorage.removeItem("prep_token");
+                }
+            } catch {}
+            setCandidateId(null);
+            setPrefetchedSession(null);
+            setPrefetchDone(false);
+            setError(null);
+        }
+        prevIsGuestRef.current = isGuest;
+    }, [isGuest, setCandidateId]);
+
     useEffect(() => {
         const isAiPrep = activeTab.startsWith('ai-prep') || activeTab.startsWith('aiprep') || activeTab === 'wbl-smartprep';
         if (isAiPrep) {
             setLoading(false);
             if (!candidateId) {
-                getCandidateId().then((id) => {
-                    if (id) setCandidateId(id);
-                }).catch(() => {});
+                if (isGuest) {
+                    loadUserProfile().then((p) => {
+                        const uid = p?.authuser_id ?? p?.id;
+                        if (uid) setCandidateId(Number(uid));
+                    }).catch(() => {});
+                } else {
+                    getCandidateId().then((id) => {
+                        if (id) setCandidateId(id);
+                    }).catch(() => {});
+                }
             }
             return;
         }
 
         sessionStorage.removeItem('onboarding_skipped');
-        if (!data) {
+        if (!data && (!isGuest || !userProfile)) {
             loadDashboard();
         }
-    }, [activeTab, candidateId, getCandidateId, loadDashboard, loadTodayClickSummary, loadTotalClickSummary]);
+    }, [activeTab, candidateId, isGuest, userProfile, getCandidateId, loadDashboard, loadTodayClickSummary, loadTotalClickSummary]);
 
     const isAiPrep = activeTab.startsWith('ai-prep') || activeTab.startsWith('aiprep') || activeTab === 'wbl-smartprep';
 
-    if (loading && !data && !isAiPrep) {
+    if (loading && (isGuest ? !userProfile : !data) && !isAiPrep) {
         return (
             <div className="min-h-[400px] flex items-center justify-center">
                 <div className="text-center">
@@ -2434,7 +2492,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         );
     }
 
-    if ((error || !data) && !isAiPrep) {
+    if (!loading && (error || (!data && !isGuest)) && !isAiPrep) {
         return (
             <div className="min-h-[400px] flex items-center justify-center px-4">
                 <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-lg p-8 text-center max-w-md">
@@ -2452,7 +2510,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         );
     }
 
-    if (showOnboarding && candidateId && !isAiPrep) {
+    if (showOnboarding && candidateId && !isAiPrep && !isGuest) {
         return (
             <CandidateOnboarding
                 candidateId={candidateId}
@@ -2478,38 +2536,47 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
     const isCareerHubChild = ['my-resume', 'job-board', 'my-applications', 'my-interviews'].includes(activeTab);
 
-    const renderCareerHubBreadcrumb = (title: string) => (
-        <div className="flex items-center justify-between px-4 lg:px-6 py-2.5 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 flex-shrink-0 z-10">
-            <div className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
+    const renderCareerHubBreadcrumb = (title: string) => {
+        if (isGuest) return null;
+        return (
+            <div className="flex items-center justify-between px-4 lg:px-6 py-2.5 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 flex-shrink-0 z-10">
+                <div className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    <button
+                        type="button"
+                        onClick={() => goToTab('career-hub')}
+                        className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1.5 cursor-pointer font-semibold"
+                    >
+                        <Briefcase className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Career Hub</span>
+                    </button>
+                    <ChevronRight className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600" />
+                    <span className="text-gray-900 dark:text-gray-100 font-bold">{title}</span>
+                </div>
                 <button
                     type="button"
                     onClick={() => goToTab('career-hub')}
-                    className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1.5 cursor-pointer font-semibold"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
                 >
-                    <Briefcase className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    <span>Career Hub</span>
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Back to Career Hub</span>
                 </button>
-                <ChevronRight className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600" />
-                <span className="text-gray-900 dark:text-gray-100 font-bold">{title}</span>
             </div>
-            <button
-                type="button"
-                onClick={() => goToTab('career-hub')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
-            >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Back to Career Hub</span>
-            </button>
-        </div>
-    );
+        );
+    };
 
-    const tabs = [
-        { id: 'overview' as TabType, name: 'Overview', icon: Home },
-        { id: 'career-hub' as TabType, name: 'Career Hub', icon: Briefcase },
-        { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
-        { id: 'my-sessions' as TabType, name: 'My Sessions', icon: PlayCircle },
-        { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
-    ];
+    const tabs = isGuest
+        ? [
+            { id: 'career-hub/my-resume' as TabType, name: 'My Resume', icon: FileText },
+            { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
+            { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
+        ]
+        : [
+            { id: 'overview' as TabType, name: 'Overview', icon: Home },
+            { id: 'career-hub' as TabType, name: 'Career Hub', icon: Briefcase },
+            { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
+            { id: 'my-sessions' as TabType, name: 'My Sessions', icon: PlayCircle },
+            { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
+        ];
 
     return (
         <div className="flex w-full min-h-[calc(100vh-6rem)] flex-1 bg-[#f4f6f9] dark:bg-gray-950 overflow-hidden">
@@ -2545,8 +2612,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                 const Icon = tab.icon;
                                 const isActive = tab.id === 'ai-prep'
                                     ? (activeTab.startsWith('ai-prep') || activeTab.startsWith('aiprep') || activeTab === 'wbl-smartprep')
-                                    : tab.id === 'career-hub'
-                                        ? (activeTab === 'career-hub' || isCareerHubChild)
+                                    : (tab.id === 'career-hub' || String(tab.id) === 'career-hub/my-resume')
+                                        ? (activeTab === 'career-hub' || (isGuest ? activeTab === 'my-resume' : isCareerHubChild))
                                         : activeTab === tab.id;
                                 return (
                                     <React.Fragment key={tab.id}>
@@ -2612,7 +2679,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                 {/* <div className="flex items-center gap-4 pr-6 border-r border-gray-100 dark:border-gray-700"> */}
                                 <div className="flex items-center gap-4 pr-8 border-r border-gray-200 dark:border-gray-700 flex-shrink-0">
                                     <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center text-white font-bold text-base flex-shrink-0 shadow-md">
-                                        {data.basic_info.full_name.split(' ').map((n: string) => n[0]).join('').slice(0, 2)}
+                                        {(data?.basic_info?.full_name || userProfile?.full_name || 'G').split(' ').map((n: string) => n[0]).join('').slice(0, 2)}
                                     </div>
                                     <div className="min-w-0">
                                         {activeTab === 'overview' ? (
@@ -2621,17 +2688,17 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                                 <h1 className="text-lg font-extrabold text-gray-900 dark:text-white leading-none whitespace-nowrap">Hi, {firstName}</h1>
                                             </>
                                         ) : (
-                                            <h1 className="text-lg font-extrabold text-gray-900 dark:text-white leading-none whitespace-nowrap">{data.basic_info.full_name}</h1>
+                                            <h1 className="text-lg font-extrabold text-gray-900 dark:text-white leading-none whitespace-nowrap">{data?.basic_info?.full_name || userProfile?.full_name || 'Guest'}</h1>
                                         )}
-                                        <p className="text-xs text-gray-400 mt-1 truncate">{data.basic_info.email}</p>
+                                        <p className="text-xs text-gray-400 mt-1 truncate">{data?.basic_info?.email || userProfile?.uname || ''}</p>
                                     </div>
                                 </div>
 
                                 {/* Stats */}
                                 {[
-                                    { icon: Award, label: "Batch", value: data.basic_info.batch_name || "N/A", color: "text-purple-500" },
-                                    { icon: Calendar, label: "Enrolled", value: data.basic_info.enrolled_date ? format(parseISO(data.basic_info.enrolled_date), "MMM dd, yyyy") : "N/A", color: "text-green-500" },
-                                    { icon: Briefcase, label: "Fee Paid", value: `$${data.basic_info.fee_paid || 0}`, color: "text-emerald-500" },
+                                    { icon: Award, label: "Batch", value: data?.basic_info?.batch_name || "N/A", color: "text-purple-500" },
+                                    { icon: Calendar, label: "Enrolled", value: data?.basic_info?.enrolled_date ? format(parseISO(data.basic_info.enrolled_date), "MMM dd, yyyy") : "N/A", color: "text-green-500" },
+                                    { icon: Briefcase, label: "Fee Paid", value: `$${data?.basic_info?.fee_paid || 0}`, color: "text-emerald-500" },
                                     { icon: Activity, label: "Logins", value: `${userProfile?.login_count || 0}`, color: "text-orange-500" },
                                 ].map(({ icon: Icon, label, value, color }) => (
                                     <div
@@ -2657,8 +2724,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 <div className="lg:hidden flex gap-2 px-4 py-2 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 overflow-x-auto flex-shrink-0">
                     {tabs.map((tab) => {
                         const Icon = tab.icon;
-                        const isActive = tab.id === 'career-hub'
-                            ? (activeTab === 'career-hub' || isCareerHubChild)
+                        const isActive = (tab.id === 'career-hub' || String(tab.id) === 'career-hub/my-resume')
+                            ? (activeTab === 'career-hub' || (isGuest ? activeTab === 'my-resume' : isCareerHubChild))
                             : activeTab === tab.id;
                         return (
                             <React.Fragment key={tab.id}>
@@ -3756,10 +3823,10 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                             </p>
                                             <button
                                                 type="button"
-                                                onClick={() => goToTab('overview')}
+                                                onClick={() => goToTab(isGuest ? 'career-hub/my-resume' : 'overview')}
                                                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition-all cursor-pointer"
                                             >
-                                                Go to Overview
+                                                {isGuest ? 'Go to My Resume' : 'Go to Overview'}
                                             </button>
                                         </div>
                                     ) : (
@@ -3997,7 +4064,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                                     </div>
 
                                                     {/* Conditional display based on LLM setup status */}
-                                                    {!(userRole === 'employee' || setupStatus?.api_keys_configured || prefetchedSession?.summaryData?.has_api_key || (prefetchedSession?.summaryData?.llm_keys && prefetchedSession.summaryData.llm_keys.length > 0)) ? (
+                                                    {!(userRole === 'employee' || userRole === 'guest' || setupStatus?.api_keys_configured || prefetchedSession?.summaryData?.has_api_key || (prefetchedSession?.summaryData?.llm_keys && prefetchedSession.summaryData.llm_keys.length > 0)) ? (
                                                         <div className="flex flex-col items-center justify-center border border-dashed border-red-200 dark:border-red-900/50 rounded-2xl p-10 min-h-[300px] bg-red-50/5 dark:bg-red-950/5 text-center">
                                                             <div className="w-12 h-12 bg-red-100 dark:bg-red-950/40 text-red-500 rounded-full flex items-center justify-center mb-4">
                                                                 <KeyRound size={22} className="text-red-600 dark:text-red-400" />
@@ -4659,11 +4726,44 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                 Cancel
                             </button>
                             <button
-                                onClick={() => {
-                                    setSetupStatus(prev => prev ? { ...prev, has_binary_resume: false } : null);
-                                    setShowTemplates(false);
-                                    setResumeFile(null);
-                                    setShowDeleteConfirm(false);
+                                onClick={async () => {
+                                    try {
+                                        const token = typeof window !== "undefined" ? (localStorage.getItem("access_token") || localStorage.getItem("token") || "") : "";
+                                        const res = await fetch(`${AIPREP_API}/setup/resume`, {
+                                            method: "DELETE",
+                                            headers: token ? { "Authorization": `Bearer ${token}` } : {},
+                                        });
+                                        if (!res.ok) {
+                                            const errData = await res.json().catch(() => ({}));
+                                            throw new Error(errData.detail || "Failed to delete resume.");
+                                        }
+                                        setupApi.clearCache?.();
+                                        setSetupStatus(prev => prev ? {
+                                            ...prev,
+                                            has_binary_resume: false,
+                                            resume_uploaded: false,
+                                            binary_resume_filename: null,
+                                            setup_complete: false,
+                                        } : null);
+                                        setPrefetchedSession(prev => prev ? {
+                                            ...prev,
+                                            summaryData: {
+                                                ...prev.summaryData,
+                                                resume_json: null,
+                                                resume_text: null,
+                                                has_binary_resume: false,
+                                                resume_filename: "",
+                                                binary_resume_filename: null,
+                                            }
+                                        } : null);
+                                        setShowTemplates(false);
+                                        setResumeFile(null);
+                                        toast.success("Resume deleted successfully!");
+                                    } catch (err: any) {
+                                        toast.error(err?.message || "Failed to delete resume.");
+                                    } finally {
+                                        setShowDeleteConfirm(false);
+                                    }
                                 }}
                                 className="px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-xl hover:bg-red-700 active:bg-red-800 shadow-md shadow-red-500/20 transition-colors"
                             >

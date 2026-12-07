@@ -161,7 +161,7 @@ const SignupPage = () => {
             phone: phone,
             address: address,
             zip: zip,
-            visa_status: visaStatus,
+            visa_status: visaStatus || null,
             experience: experience,
             education: education,
             specialization: specialization,
@@ -605,7 +605,7 @@ const SignupPage = () => {
                   <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
                     <div className="mb-4 sm:mb-6 flex-1">
                       <label htmlFor="visaStatus " className="mb-2 block font-bold  text-[13px] text-dark dark:text-white">
-                        Work Authorization<span className="text-[red]">*</span>
+                        Work Authorization <span className="font-normal text-gray-600 dark:text-gray-200">(Optional)</span>
                       </label>
                       <select
                         id="visaStatus"
@@ -614,7 +614,6 @@ const SignupPage = () => {
                         value={visaStatus}
                         onChange={(e) => setVisaStatus(e.target.value)}
                         onFocus={handleInputFocus}
-                        required
                       >
                         <option value="">Select Work Authorization</option>
                         <option value="US_CITIZEN">US Citizen</option>

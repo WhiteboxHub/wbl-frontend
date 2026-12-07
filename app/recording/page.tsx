@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Layout from "@/components/Common/Layout";
 import { isAuthenticated } from "@/utils/auth";
+import { useAuth } from "@/utils/AuthContext";
 import ClassComp from "@/components/Recording/ClassComp";
 import SearchComp from "@/components/Recording/SearchComp";
 import SessionComp from "@/components/Recording/SessionComp";
@@ -13,15 +14,27 @@ type ComponentType = "class" | "search" | "session"
 
 export default function Recordings() {
   const router = useRouter();
+  const { userRole } = useAuth();
+  const isGuest = userRole === "guest";
   const [loading, setLoading] = useState(true);
-  const components = ["class", "search", "session"];
+  const components: ComponentType[] = isGuest ? ["class"] : ["class", "search", "session"];
   const [activeComponent, setActiveComponent] = useState<ComponentType>("class");
 
+  useEffect(() => {
+    if (isGuest && activeComponent !== "class") {
+      setActiveComponent("class");
+    }
+  }, [isGuest, activeComponent]);
+
   const handleTabClick = (component: ComponentType) => {
+    if (isGuest && component !== "class") return;
     setActiveComponent(component);
   };
 
   const renderComponent = () => {
+    if (isGuest) {
+      return <ClassComp />;
+    }
     switch (activeComponent) {
       case "class":
         return <ClassComp />;
