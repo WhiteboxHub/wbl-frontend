@@ -2696,9 +2696,9 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
                                 {/* Stats */}
                                 {[
-                                    { icon: Award, label: "Batch", value: data.basic_info.batch_name || "N/A", color: "text-purple-500" },
-                                    { icon: Calendar, label: "Enrolled", value: data.basic_info.enrolled_date ? format(parseISO(data.basic_info.enrolled_date), "MMM dd, yyyy") : "N/A", color: "text-green-500" },
-                                    { icon: Briefcase, label: "Fee Paid", value: `$${data.basic_info.fee_paid || 0}`, color: "text-emerald-500" },
+                                    { icon: Award, label: "Batch", value: data?.basic_info?.batch_name || "N/A", color: "text-purple-500" },
+                                    { icon: Calendar, label: "Enrolled", value: data?.basic_info?.enrolled_date ? format(parseISO(data.basic_info.enrolled_date), "MMM dd, yyyy") : "N/A", color: "text-green-500" },
+                                    { icon: Briefcase, label: "Fee Paid", value: `$${data?.basic_info?.fee_paid || 0}`, color: "text-emerald-500" },
                                     { icon: Activity, label: "Logins", value: `${userProfile?.login_count || 0}`, color: "text-orange-500" },
                                 ].map(({ icon: Icon, label, value, color }) => (
                                     <div
