@@ -463,7 +463,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         } catch (err) {
             // Silently handled
         }
-    }, []);
+    }, [userRole]);
 
     const loadTotalClickSummary = useCallback(async () => {
         if (userRole === "guest") return;
@@ -481,7 +481,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         } catch (err) {
             // Silently handled
         }
-    }, []);
+    }, [userRole]);
 
     const handleJobClick = useCallback((rawJobId: any, url: string) => {
         let jobListingId = Number(rawJobId);
@@ -2414,7 +2414,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
 
 
-    }, [activeTab, candidateId, setPrefetchedSession, setSetupStatus, loadPositions]);
+    }, [activeTab, candidateId, isGuest, setPrefetchedSession, setSetupStatus, loadPositions]);
 
 
     useEffect(() => {
