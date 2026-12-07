@@ -105,7 +105,7 @@ export const fetchUserRole = async (token, forceRefresh = false) => {
       if (process.env.NODE_ENV === "development") {
         console.warn("fetchUserRole network error:", error);
       }
-      return { role: null, status: "inactive" };
+      return { role: null, status: "inactive", networkError: true };
     } finally {
       inFlightUserRolePromises.delete(t);
     }

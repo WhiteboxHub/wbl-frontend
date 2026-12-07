@@ -2263,6 +2263,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
             const status = fullProfile?.enrollment?.agreement || 'N';
             setAgreementStatus(status);
+            const enrollmentStatus = (fullProfile?.enrollment?.enrollment_status || '').toLowerCase();
+            const isEnrollmentCompleted = enrollmentStatus === 'completed';
 
             const onboardingSubmittedAt = fullProfile?.enrollment?.onboarding_doc_submitted_at || null;
             setOnboardingDocSubmittedAt(onboardingSubmittedAt);
@@ -2303,7 +2305,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                     setShowOnboarding(false);
                 }
             } else {
-                if (isMissingRequiredFields) {
+                if (isMissingRequiredFields && !isEnrollmentCompleted) {
                     setShowOnboarding(true);
                 } else {
                     setShowOnboarding(false);
@@ -2334,7 +2336,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             setLoading(false);
             isFetchingDashboardRef.current = false;
         }
-    }, [router, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
+    }, [router, userRole, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
 
     useEffect(() => {
         if (data && activeTab === 'my-sessions') {
@@ -2429,6 +2431,24 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         };
     }, [isProfileOpen]);
 
+    const prevIsGuestRef = useRef(isGuest);
+    useEffect(() => {
+        if (prevIsGuestRef.current && !isGuest) {
+            // Reset guest-scoped dashboard/prep caches cleanly on live Guest -> Candidate upgrade
+            try {
+                const prepTok = localStorage.getItem("prep_token") || "";
+                if (prepTok.startsWith("guest-")) {
+                    localStorage.removeItem("prep_token");
+                }
+            } catch {}
+            setCandidateId(null);
+            setPrefetchedSession(null);
+            setPrefetchDone(false);
+            setError(null);
+        }
+        prevIsGuestRef.current = isGuest;
+    }, [isGuest, setCandidateId]);
+
     useEffect(() => {
         const isAiPrep = activeTab.startsWith('ai-prep') || activeTab.startsWith('aiprep') || activeTab === 'wbl-smartprep';
         if (isAiPrep) {
@@ -2456,7 +2476,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
 
     const isAiPrep = activeTab.startsWith('ai-prep') || activeTab.startsWith('aiprep') || activeTab === 'wbl-smartprep';
 
-    if (loading && !data && !userProfile && !isAiPrep) {
+    if (loading && (isGuest ? !userProfile : !data) && !isAiPrep) {
         return (
             <div className="min-h-[400px] flex items-center justify-center">
                 <div className="text-center">
@@ -2472,7 +2492,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         );
     }
 
-    if ((error || (!data && !isGuest)) && !isAiPrep) {
+    if (!loading && (error || (!data && !isGuest)) && !isAiPrep) {
         return (
             <div className="min-h-[400px] flex items-center justify-center px-4">
                 <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-lg p-8 text-center max-w-md">

@@ -66,7 +66,7 @@ export const AuthProvider = ({ children }) => {
           return;
         }
         if (!isAssessmentPage()) {
-          _checkToken(t);
+          _checkToken(t, true);
         } else if (isTokenExpired(t)) {
           handleTokenExpiration();
         }
@@ -149,7 +149,10 @@ export const AuthProvider = ({ children }) => {
       return;
     }
 
-    const { role, status } = await fetchUserRole(token, forceRefresh);
+    const { role, status, networkError } = await fetchUserRole(token, forceRefresh);
+    if (networkError) {
+      return;
+    }
 
     // Block inactive accounts at UI
     if (!status || status.toString().toLowerCase() !== "active") {
