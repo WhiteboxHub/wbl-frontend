@@ -384,12 +384,14 @@ const StatusRenderer = ({ value }: { value?: string }) => {
 
 interface CandidateDashboardProps {
     defaultTab?: string;
+    basePath?: string;
 }
 
-export default function CandidateDashboard({ defaultTab = 'overview' }: CandidateDashboardProps) {
+export default function CandidateDashboard({ defaultTab = 'overview', basePath = '/user_dashboard' }: CandidateDashboardProps) {
     const router = useRouter();
     const pathname = usePathname();
     const { userRole } = useAuth() as { userRole: string };
+    const isGuest = userRole === "guest";
 
     const getLocalTodayString = () => {
         const d = new Date();
@@ -710,7 +712,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             }
         }
         const searchString = typeof window !== "undefined" ? window.location.search : "";
-        const targetUrl = `/user_dashboard/${tab}${searchString}`;
+        const cleanBase = basePath.replace(/\/$/, "");
+        const targetUrl = tab === "overview" ? `${cleanBase}${searchString}` : `${cleanBase}/${tab}${searchString}`;
         setCurrentSubPath(targetUrl.toLowerCase());
         if (typeof window !== "undefined") {
             window.history.pushState(null, "", targetUrl);
@@ -915,16 +918,18 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 throw new Error(errData?.detail || "Resume upload failed");
             }
 
-            // Persist to primary database
-            const cid = candidateId || await getCandidateId();
-            if (cid) {
-                try {
-                    await apiFetch(`candidates/${cid}`, {
-                        method: "PUT",
-                        body: { candidate_json: parsed },
-                    });
-                } catch (dbErr) {
-                    console.warn("Failed to persist resume JSON to primary database:", dbErr);
+            // Persist to primary database (candidates only; guests store resume in guest_profiles)
+            if (!isGuest) {
+                const cid = candidateId || await getCandidateId();
+                if (cid && cid > 0) {
+                    try {
+                        await apiFetch(`candidates/${cid}`, {
+                            method: "PUT",
+                            body: { candidate_json: parsed },
+                        });
+                    } catch (dbErr) {
+                        console.warn("Failed to persist resume JSON to primary database:", dbErr);
+                    }
                 }
             }
 
@@ -1172,9 +1177,11 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         setResumeUploadLoading(true);
         const token = typeof window !== "undefined" ? localStorage.getItem("access_token") || "" : "";
         const backendUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
-        const uploadUrl = backendUrl.endsWith("/api")
-            ? `${backendUrl}/candidates/${candidateId}/marketing/upload-resume`
-            : `${backendUrl}/api/candidates/${candidateId}/marketing/upload-resume`;
+        const uploadUrl = isGuest
+            ? `${AIPREP_API}/setup/resume`
+            : backendUrl.endsWith("/api")
+                ? `${backendUrl}/candidates/${candidateId}/marketing/upload-resume`
+                : `${backendUrl}/api/candidates/${candidateId}/marketing/upload-resume`;
 
         const formData = new FormData();
         formData.append("file", fileToUpload);
@@ -1268,16 +1275,18 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                 throw new Error(errData.detail || "Failed to update resume JSON on server.");
             }
 
-            // Persist to primary database
-            const cid = candidateId || await getCandidateId();
-            if (cid) {
-                try {
-                    await apiFetch(`candidates/${cid}`, {
-                        method: "PUT",
-                        body: { candidate_json: parsed },
-                    });
-                } catch (dbErr) {
-                    console.warn("Failed to persist resume JSON to primary database:", dbErr);
+            // Persist to primary database (candidates only; guests store resume in guest_profiles)
+            if (!isGuest) {
+                const cid = candidateId || await getCandidateId();
+                if (cid && cid > 0) {
+                    try {
+                        await apiFetch(`candidates/${cid}`, {
+                            method: "PUT",
+                            body: { candidate_json: parsed },
+                        });
+                    } catch (dbErr) {
+                        console.warn("Failed to persist resume JSON to primary database:", dbErr);
+                    }
                 }
             }
 
@@ -2196,6 +2205,16 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             }
 
             const profile = await loadUserProfile();
+            if (isGuest || (profile as any)?.role === "guest") {
+                const guestCid = Number((profile as any)?.candidate_id || 0);
+                if (guestCid > 0) {
+                    setCandidateId(guestCid);
+                }
+                setShowOnboarding(false);
+                setLoading(false);
+                isFetchingDashboardRef.current = false;
+                return;
+            }
             const id = await getCandidateId();
             setCandidateId(id);
 
@@ -2307,7 +2326,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
             setLoading(false);
             isFetchingDashboardRef.current = false;
         }
-    }, [router, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
+    }, [router, isGuest, loadUserProfile, getCandidateId, setCandidateId, setHasMissingFields, setAgreementStatus, setOnboardingDocSubmittedAt, setServerTime, setShowOnboarding, setData, setLoading, setError]);
 
     useEffect(() => {
         if (data && activeTab === 'my-sessions') {
@@ -2329,13 +2348,13 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
     }, [data?.candidate_stats, todayClickSummary]);
 
     useEffect(() => {
-        if (activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub') {
+        if (!isGuest && (activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub')) {
             void loadTodayClickSummary();
         }
-        if (activeTab === 'my-applications' || activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub') {
+        if (!isGuest && (activeTab === 'my-applications' || activeTab === 'job-board' || activeTab === 'overview' || activeTab === 'career-hub')) {
             void loadTotalClickSummary();
         }
-        if (activeTab === 'job-board' && positions.length === 0) {
+        if (!isGuest && activeTab === 'job-board' && positions.length === 0) {
             loadPositions();
         }
         if ((activeTab === 'my-resume' || activeTab === 'career-hub') && candidateId) {
@@ -2434,7 +2453,7 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         );
     }
 
-    if ((error || !data) && !isAiPrep) {
+    if ((error || (!data && !isGuest)) && !isAiPrep) {
         return (
             <div className="min-h-[400px] flex items-center justify-center px-4">
                 <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-lg p-8 text-center max-w-md">
@@ -2474,11 +2493,11 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         );
     }
 
-    const firstName = data?.basic_info?.full_name?.split(" ")[0] || userProfile?.full_name?.split(" ")[0] || "Candidate";
+    const firstName = data?.basic_info?.full_name?.split(" ")[0] || userProfile?.full_name?.split(" ")[0] || (isGuest ? "Guest" : "Candidate");
 
     const isCareerHubChild = ['my-resume', 'job-board', 'my-applications', 'my-interviews'].includes(activeTab);
 
-    const renderCareerHubBreadcrumb = (title: string) => (
+    const renderCareerHubBreadcrumb = (title: string) => isGuest ? null : (
         <div className="flex items-center justify-between px-4 lg:px-6 py-2.5 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 flex-shrink-0 z-10">
             <div className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
                 <button
@@ -2503,13 +2522,20 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
         </div>
     );
 
-    const tabs = [
-        { id: 'overview' as TabType, name: 'Overview', icon: Home },
-        { id: 'career-hub' as TabType, name: 'Career Hub', icon: Briefcase },
-        { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
-        { id: 'my-sessions' as TabType, name: 'My Sessions', icon: PlayCircle },
-        { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
-    ];
+    const tabs = isGuest
+        ? [
+            { id: 'overview' as TabType, name: 'Overview', icon: Home },
+            { id: 'my-resume' as TabType, name: 'My Resume', icon: Briefcase },
+            { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
+            { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
+        ]
+        : [
+            { id: 'overview' as TabType, name: 'Overview', icon: Home },
+            { id: 'career-hub' as TabType, name: 'Career Hub', icon: Briefcase },
+            { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
+            { id: 'my-sessions' as TabType, name: 'My Sessions', icon: PlayCircle },
+            { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
+        ];
 
     return (
         <div className="flex w-full min-h-[calc(100vh-6rem)] flex-1 bg-[#f4f6f9] dark:bg-gray-950 overflow-hidden">
@@ -2604,8 +2630,8 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                             </div>
                         </div>
 
-                        {/* Candidate Details Card - show only on Overview tab */}
-                        {activeTab === 'overview' && !viewResumeOpen && !setupWizardOpen && !pathname?.includes('resume') && (
+                        {/* Candidate Details Card - show only on Overview tab for non-guests */}
+                        {activeTab === 'overview' && !isGuest && data?.basic_info && !viewResumeOpen && !setupWizardOpen && !pathname?.includes('resume') && (
                             // <div className="hidden sm:flex items-center gap-8 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl px-8 py-5 shadow-sm">
                             <div className="hidden sm:flex w-full items-center justify-between bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl px-8 py-5 shadow-sm">
                                 {/* Greeting + Name + Email */}
@@ -2872,7 +2898,80 @@ export default function CandidateDashboard({ defaultTab = 'overview' }: Candidat
                                         </div>
                                     </div>
                                 )}
-                                 {activeTab === 'overview' && data && (
+                                {activeTab === 'overview' && isGuest && (
+                                    <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-6">
+                                        <div className="w-full bg-gradient-to-br from-indigo-600 via-blue-600 to-purple-600 rounded-2xl p-6 text-white shadow-md">
+                                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                                <div>
+                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 text-white uppercase tracking-wider mb-2">
+                                                        Free Guest Access
+                                                    </span>
+                                                    <h2 className="text-2xl font-extrabold">Welcome, {firstName}!</h2>
+                                                    <p className="text-sm text-blue-100 mt-1">
+                                                        You have lifetime free guest access to Whitebox Learning&apos;s AI Prep workspace and selected course resources.
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                            <button
+                                                type="button"
+                                                onClick={() => goToTab('my-resume')}
+                                                className="text-left bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-blue-300 transition-all cursor-pointer"
+                                            >
+                                                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center mb-3">
+                                                    <Briefcase className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                                                </div>
+                                                <h3 className="text-base font-bold text-gray-900 dark:text-white">1. My Resume</h3>
+                                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                                    Upload or edit your resume so AI Prep can tailor interview questions to your experience.
+                                                </p>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => goToTab('my-llm-setup')}
+                                                className="text-left bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-purple-300 transition-all cursor-pointer"
+                                            >
+                                                <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-900/30 flex items-center justify-center mb-3">
+                                                    <Settings className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                                                </div>
+                                                <h3 className="text-base font-bold text-gray-900 dark:text-white">2. My LLM Setup</h3>
+                                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                                    Add your OpenAI or Gemini API key to power AI interview sessions and resume parsing.
+                                                </p>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => goToTab('ai-prep')}
+                                                className="text-left bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-indigo-300 transition-all cursor-pointer"
+                                            >
+                                                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center mb-3">
+                                                    <Sparkles className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                                                </div>
+                                                <h3 className="text-base font-bold text-gray-900 dark:text-white">3. AI PrepTool</h3>
+                                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                                    Practice AI-driven mock interviews once your resume and LLM key are configured.
+                                                </p>
+                                            </button>
+                                        </div>
+
+                                        <div className="bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm">
+                                            <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-2">What&apos;s Included in Your Guest Account</h3>
+                                            <ul className="text-xs text-gray-600 dark:text-gray-300 space-y-1.5 list-disc list-inside">
+                                                <li><strong>Class Recordings</strong>: Access the 2025-05 batch and Kumar recordings under <em>Resources → Recordings</em>.</li>
+                                                <li><strong>Course Material</strong>: Access Presentations, Cheatsheets, and Git Repos under <em>Resources → Course Material</em>.</li>
+                                                <li><strong>AI Prep Workspace</strong>: Upload your resume, configure your LLM key, and run AI Prep interviews.</li>
+                                            </ul>
+                                            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3 pt-3 border-t border-gray-100 dark:border-gray-700">
+                                                Want full Candidate access (all batches, mock sessions, CoderPad, and placement support)? Contact Recruiting at <strong>+1 925-557-1053</strong> to enroll.
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+                                 {activeTab === 'overview' && !isGuest && data && (
                                     <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
                                         {/* Job Board Clicks Status Banner */}
                                         {(() => {

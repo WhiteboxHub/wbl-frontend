@@ -127,6 +127,8 @@ const SigninPage = () => {
         localStorage.setItem("access_token", data.access_token);
         if (data.candidate_id) {
           localStorage.setItem("candidate_id", String(data.candidate_id));
+        } else {
+          localStorage.removeItem("candidate_id");
         }
         await login(data.access_token);
 

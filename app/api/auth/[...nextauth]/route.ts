@@ -1231,15 +1231,18 @@ async function handleUserRegistrationOrLogin(user: any) {
     );
 
     if (!checkResponse.data.exists) {
-      // If the user does not exist, register them
-      const registerResponse = await axios.post(
+      // If the user does not exist, register them as an active Guest and log in immediately
+      await axios.post(
         `${process.env.NEXT_PUBLIC_API_URL}/google_users/`,
         payload
       );
+      const loginResponse = await axios.post(
+        `${process.env.NEXT_PUBLIC_API_URL}/google_login/`,
+        payload
+      );
       return {
-        accessToken: null,
-        status: "registered",
-        message: registerResponse.data.message,
+        accessToken: loginResponse.data.access_token,
+        status: "active",
       };
     } 
     if (checkResponse.data.status === "active") {
