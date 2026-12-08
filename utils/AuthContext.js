@@ -12,7 +12,7 @@ export const AuthProvider = ({ children }) => {
   const [authToken, setAuthToken] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [userRole, setUserRole] = useState(null); // admin | employee | candidate | null
+  const [userRole, setUserRole] = useState(null); // admin | employee | candidate | guest | null
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const { data: session } = useSession();
@@ -66,7 +66,7 @@ export const AuthProvider = ({ children }) => {
           return;
         }
         if (!isAssessmentPage()) {
-          _checkToken(t);
+          _checkToken(t, true);
         } else if (isTokenExpired(t)) {
           handleTokenExpiration();
         }
@@ -86,6 +86,10 @@ export const AuthProvider = ({ children }) => {
       const isProd = typeof window !== "undefined" && window.location.hostname.endsWith("whitebox-learning.com");
       if (isProd && !_isSsoCookiePresent()) {
         if (typeof logoutRef.current === "function") logoutRef.current();
+        return;
+      }
+      if (!isAssessmentPage()) {
+        _checkToken(t, true).catch(() => {});
       }
     };
 
@@ -145,7 +149,10 @@ export const AuthProvider = ({ children }) => {
       return;
     }
 
-    const { role, status } = await fetchUserRole(token, forceRefresh);
+    const { role, status, networkError } = await fetchUserRole(token, forceRefresh);
+    if (networkError) {
+      return;
+    }
 
     // Block inactive accounts at UI
     if (!status || status.toString().toLowerCase() !== "active") {
@@ -213,6 +220,8 @@ export const AuthProvider = ({ children }) => {
     // clear local storage + notify other tabs
     localStorage.removeItem("access_token");
     localStorage.removeItem("prep_token");
+    localStorage.removeItem("candidate_id");
+    localStorage.removeItem("user_role");
 
     // Clear the domain-wide SSO cookie
     const isProd = window.location.hostname.endsWith('whitebox-learning.com');

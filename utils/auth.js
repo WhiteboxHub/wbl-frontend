@@ -105,7 +105,7 @@ export const fetchUserRole = async (token, forceRefresh = false) => {
       if (process.env.NODE_ENV === "development") {
         console.warn("fetchUserRole network error:", error);
       }
-      return { role: null, status: "inactive" };
+      return { role: null, status: "inactive", networkError: true };
     } finally {
       inFlightUserRolePromises.delete(t);
     }
@@ -131,7 +131,7 @@ export const getUserTeamRole = (token = null) => {
 
   if (decoded.role) {
     const roleLower = decoded.role.toLowerCase();
-    if (["admin", "employee", "candidate"].includes(roleLower)) {
+    if (["admin", "employee", "candidate", "guest"].includes(roleLower)) {
       return roleLower;
     }
   }

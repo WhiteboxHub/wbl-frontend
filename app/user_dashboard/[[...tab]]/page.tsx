@@ -79,11 +79,15 @@ export default function UserDashboardPage({ params }: { params: { tab?: string[]
     : "overview";
 
   React.useEffect(() => {
-    // If regular user (not candidate/employee), load profile
-    if (isAuthenticated && userRole && !["employee", "candidate"].includes(userRole)) {
+    // If regular user (not candidate/employee/guest), load profile
+    if (isAuthenticated && userRole && !["employee", "candidate", "guest"].includes(userRole)) {
       loadUserProfile();
     }
-  }, [isAuthenticated, userRole]);
+    if (isAuthenticated && userRole === "guest") {
+      const target = currentTab && currentTab !== "overview" ? `/guest-login/${currentTab}` : "/guest-login";
+      router.replace(target);
+    }
+  }, [isAuthenticated, userRole, currentTab, router]);
 
   const loadUserProfile = async () => {
     try {

@@ -23,6 +23,22 @@ const endpoint = (path: string) => `api/aiprep/${path.replace(/^\//, "")}`;
 export const getStoredCandidateId = (fallback: string | number = "me"): string | number => {
   if (typeof window === "undefined") return fallback;
   try {
+    // 0. If the active JWT belongs to a guest, always resolve via "me" (never reuse stale candidate_id)
+    const activeToken =
+      localStorage.getItem("access_token") ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("auth_token") ||
+      localStorage.getItem("bearer_token");
+    if (activeToken && activeToken.includes(".")) {
+      try {
+        const b64 = activeToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+        const jwtPayload = JSON.parse(atob(b64));
+        if (String(jwtPayload?.role || "").toLowerCase() === "guest") {
+          return "me";
+        }
+      } catch {}
+    }
+
     // 1. Direct candidate ID storage keys (highest priority for legacy compatibility)
     const directCandidateId =
       localStorage.getItem("candidate_id") ||
@@ -92,7 +108,7 @@ export const aiPrepApi = {
   getReadiness: async (candidateId?: string | number): Promise<ReadinessCheck> => {
     let cid = candidateId;
     if (!cid || cid === "me") {
-      cid = (await fetchAndCacheCandidateId()) || resolveCandidateId(undefined, "1");
+      cid = (await fetchAndCacheCandidateId()) || resolveCandidateId(undefined, "me");
     }
     const cacheKey = String(cid);
     const now = Date.now();
