@@ -20,6 +20,7 @@ export interface AssessmentGridItem {
   candidate_id?: number;
   candidate_name?: string | null;
   candidate_email?: string | null;
+  is_guest?: boolean | null;
   assessment_type: string;
   media_type: string;
   status: string;
@@ -37,6 +38,7 @@ export interface AssessmentFiltersState {
   candidate_search?: string;
   category: string;
   status: string;
+  user_type?: "candidate" | "guest" | "all";
   media_type?: string;
   date_operator?: string;
   date_value?: string;

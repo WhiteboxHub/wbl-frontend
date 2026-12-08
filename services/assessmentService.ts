@@ -103,6 +103,7 @@ export const assessmentService = {
       if (filters.status && filters.status !== "all") {
         queryParams.set("status", filters.status);
       }
+      queryParams.set("user_type", filters.user_type || "candidate");
       if (filters.category && filters.category !== "all") {
         queryParams.set("assessment_type", filters.category);
       }

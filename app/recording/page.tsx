@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Layout from "@/components/Common/Layout";
 import { isAuthenticated } from "@/utils/auth";
+import { useAuth } from "@/utils/AuthContext";
 import ClassComp from "@/components/Recording/ClassComp";
 import SearchComp from "@/components/Recording/SearchComp";
 import SessionComp from "@/components/Recording/SessionComp";
@@ -13,15 +14,27 @@ type ComponentType = "class" | "search" | "session"
 
 export default function Recordings() {
   const router = useRouter();
+  const { userRole } = useAuth();
+  const isGuest = userRole === "guest";
   const [loading, setLoading] = useState(true);
-  const components = ["class", "search", "session"];
+  const components: ComponentType[] = isGuest ? ["class"] : ["class", "search", "session"];
   const [activeComponent, setActiveComponent] = useState<ComponentType>("class");
 
+  useEffect(() => {
+    if (isGuest && activeComponent !== "class") {
+      setActiveComponent("class");
+    }
+  }, [isGuest, activeComponent]);
+
   const handleTabClick = (component: ComponentType) => {
+    if (isGuest && component !== "class") return;
     setActiveComponent(component);
   };
 
   const renderComponent = () => {
+    if (isGuest) {
+      return <ClassComp />;
+    }
     switch (activeComponent) {
       case "class":
         return <ClassComp />;
@@ -82,8 +95,8 @@ export default function Recordings() {
 
         <section className="mb-8 min-h-[500px]">
           <div className="flex flex-col items-center justify-around sm:flex-row md:justify-between">
-            <CourseNavigation />
-            <div className="mt-5 flex h-1/2 justify-center sm:mt-0 lg:w-1/2">
+            {!isGuest && <CourseNavigation />}
+            <div className={`mt-5 flex h-1/2 justify-center sm:mt-0 ${isGuest ? "w-full" : "lg:w-1/2"}`}>
               <div className="text-md sm:text-md flex justify-center border-gray-200 dark:text-blue-500 lg:text-xl">
                 <nav className="flex gap-5">
                   {(components as ComponentType[]).map((component) => (
