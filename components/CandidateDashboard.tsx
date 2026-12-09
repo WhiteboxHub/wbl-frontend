@@ -2966,7 +2966,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                                 <li><strong>AI Prep Tool</strong>: Upload your resume, configure your OpenAI key, and run AI Prep interviews.</li>
                                             </ul>
                                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-3 pt-3 border-t border-gray-100 dark:border-gray-700">
-                                                Want full Candidate access (all batches, mock sessions, CoderPad, and placement support)? Contact Recruiting at <strong>+1 925-557-1053</strong> to enroll.
+                                                Want full Candidate access (Latest classes, mock sessions, marketing, and placement support)? Contact Recruiting at <strong>+1 925-557-1053</strong> to enroll.
                                             </p>
                                         </div>
                                     </div>
