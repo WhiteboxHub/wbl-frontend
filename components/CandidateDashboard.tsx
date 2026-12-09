@@ -2493,7 +2493,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
         );
     }
 
-    const firstName = data?.basic_info?.full_name?.split(" ")[0] || userProfile?.full_name?.split(" ")[0] || (isGuest ? "Guest" : "Candidate");
+    const firstName = data?.basic_info?.full_name?.split(" ")[0] || userProfile?.full_name?.split(" ")[0] || (isGuest ? "Learner" : "Candidate");
 
     const isCareerHubChild = ['my-resume', 'job-board', 'my-applications', 'my-interviews'].includes(activeTab);
 
@@ -2525,7 +2525,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
     const tabs = isGuest
         ? [
             { id: 'overview' as TabType, name: 'Overview', icon: Home },
-            { id: 'my-resume' as TabType, name: 'My Resume', icon: Briefcase },
+            { id: 'my-resume' as TabType, name: 'My Resume', icon: FileText },
             { id: 'my-llm-setup' as TabType, name: 'My LLM Setup', icon: Settings },
             { id: 'ai-prep' as TabType, name: 'AI PrepTool', icon: Sparkles },
         ]
@@ -2621,7 +2621,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
             <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden">
 
                 {/* Top Bar */}
-                <header className={`${activeTab === 'overview' ? 'min-h-[80px] lg:min-h-[100px] py-3 flex' : activeTab === 'job-board' ? 'lg:hidden min-h-[56px] py-2 flex' : 'lg:hidden min-h-[56px] py-2 flex'} items-center justify-between px-4 lg:px-6 bg-[#f4f6f9] dark:bg-gray-950 border-b border-gray-100 dark:border-gray-800 z-20 flex-shrink-0`}>
+                <header className={`${activeTab === 'overview' && !isGuest ? 'min-h-[80px] lg:min-h-[100px] py-3 flex' : activeTab === 'job-board' ? 'lg:hidden min-h-[56px] py-2 flex' : 'lg:hidden min-h-[56px] py-2 flex'} items-center justify-between px-4 lg:px-6 bg-[#f4f6f9] dark:bg-gray-950 border-b border-gray-100 dark:border-gray-800 z-20 flex-shrink-0`}>
                     <div className="flex items-center gap-4 flex-1">
                         {/* Mobile logo */}
                         <div className="lg:hidden flex items-center gap-2">
@@ -2899,16 +2899,16 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                     </div>
                                 )}
                                 {activeTab === 'overview' && isGuest && (
-                                    <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-6">
+                                    <div className="flex-1 overflow-y-auto px-4 lg:px-6 pt-3 pb-6 space-y-5">
                                         <div className="w-full bg-gradient-to-br from-indigo-600 via-blue-600 to-purple-600 rounded-2xl p-6 text-white shadow-md">
                                             <div className="flex flex-wrap items-center justify-between gap-3">
                                                 <div>
                                                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 text-white uppercase tracking-wider mb-2">
-                                                        Free Guest Access
+                                                        Starter Access
                                                     </span>
                                                     <h2 className="text-2xl font-extrabold">Welcome, {firstName}!</h2>
                                                     <p className="text-sm text-blue-100 mt-1">
-                                                        You have lifetime free guest access to Whitebox Learning&apos;s AI Prep workspace and selected course resources.
+                                                        Explore Whitebox Learning&apos;s AI Prep Tool and curated course resources.
                                                     </p>
                                                 </div>
                                             </div>
@@ -2921,7 +2921,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                                 className="text-left bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-blue-300 transition-all cursor-pointer"
                                             >
                                                 <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center mb-3">
-                                                    <Briefcase className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                                                    <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                                                 </div>
                                                 <h3 className="text-base font-bold text-gray-900 dark:text-white">1. My Resume</h3>
                                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -2939,7 +2939,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                                 </div>
                                                 <h3 className="text-base font-bold text-gray-900 dark:text-white">2. My LLM Setup</h3>
                                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                                    Add your OpenAI or Gemini API key to power AI interview sessions and resume parsing.
+                                                    Add your OpenAI API key to power AI interview sessions.
                                                 </p>
                                             </button>
 
@@ -2951,7 +2951,7 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                                 <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center mb-3">
                                                     <Sparkles className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                                                 </div>
-                                                <h3 className="text-base font-bold text-gray-900 dark:text-white">3. AI PrepTool</h3>
+                                                <h3 className="text-base font-bold text-gray-900 dark:text-white">3. AI Prep Tool</h3>
                                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                                                     Practice AI-driven mock interviews once your resume and LLM key are configured.
                                                 </p>
@@ -2959,14 +2959,14 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
                                         </div>
 
                                         <div className="bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-2xl p-5 shadow-sm">
-                                            <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-2">What&apos;s Included in Your Guest Account</h3>
+                                            <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-2">What&apos;s Included</h3>
                                             <ul className="text-xs text-gray-600 dark:text-gray-300 space-y-1.5 list-disc list-inside">
-                                                <li><strong>Class Recordings</strong>: Access the 2025-05 batch and Kumar recordings under <em>Resources → Recordings</em>.</li>
+                                                <li><strong>Class Recordings</strong>: Access featured class and Kumar recordings under <em>Resources → Recordings</em>.</li>
                                                 <li><strong>Course Material</strong>: Access Presentations, Cheatsheets, and Git Repos under <em>Resources → Course Material</em>.</li>
-                                                <li><strong>AI Prep Workspace</strong>: Upload your resume, configure your LLM key, and run AI Prep interviews.</li>
+                                                <li><strong>AI Prep Tool</strong>: Upload your resume, configure your OpenAI key, and run AI Prep interviews.</li>
                                             </ul>
                                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-3 pt-3 border-t border-gray-100 dark:border-gray-700">
-                                                Want full Candidate access (all batches, mock sessions, CoderPad, and placement support)? Contact Recruiting at <strong>+1 925-557-1053</strong> to enroll.
+                                                Want full Candidate access (Latest classes, mock sessions, marketing, and placement support)? Contact Recruiting at <strong>+1 925-557-1053</strong> to enroll.
                                             </p>
                                         </div>
                                     </div>
