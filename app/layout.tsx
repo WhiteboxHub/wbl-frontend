@@ -15,6 +15,7 @@ import NewEvent from "@/components/NewEvent";
 import ReferralNotificationButton from "@/components/ReferralNotificationButton";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import GlobalServiceWorker from "@/components/GlobalServiceWorker";
+import OllamaBrowserWorker from "@/components/OllamaBrowserWorker";
 
 
 const poppins = Poppins({
@@ -155,6 +156,7 @@ export default function RootLayout({
           <AuthProvider>
             <Providers>
               <GlobalServiceWorker />
+              <OllamaBrowserWorker />
               {isAvatarSection || isCoderpad || isAiPrepReport || isSessionRoom || isAssessmentSetupPage ? (
                 <>{children}</>
               ) : (
