@@ -180,7 +180,7 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
 
 const OPENROUTER_AGENT_GUIDE_URL =
     process.env.NEXT_PUBLIC_OPENROUTER_AGENT_GUIDE_URL ||
-    "https://docs.google.com/document/d/1I52n_83sp5aRJh_VQLU6uYklMK3qiTng-WAdG3Bypfo/edit?usp=sharing";
+    "https://docs.google.com/document/d/1UNF6dNdKvv08JTizwores_nQqnuEaiZGWoOVosw1pTA/edit?usp=sharing";
 const fieldSelectClassName =
     "mt-1 w-full rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm h-9";
 
@@ -295,7 +295,7 @@ export function CandidateLlmKeysPanel({
             void apiFetch(`coderpad/me/llm-keys/${firstActive.id}/is-default`, {
                 method: "PATCH",
                 body: { is_default: true },
-            }).catch(() => {});
+            }).catch(() => { });
             return currentRows.map((r) => ({
                 ...r,
                 is_default: r.id === firstActive.id,
