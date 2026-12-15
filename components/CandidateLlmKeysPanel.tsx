@@ -76,18 +76,6 @@ type LlmKeyRow = {
     validation_message: string | null;
 };
 
-function isFreeKeyRow(row: Pick<LlmKeyRow, "provider_name" | "model_name" | "mode" | "cost">): boolean {
-    if (row.mode === "free" || row.cost === "free") return true;
-    const prov = (row.provider_name || "").trim().toLowerCase();
-    const model = (row.model_name || "").trim().toLowerCase();
-    if (prov === "openrouter" && (!model || model.endsWith(":free"))) return true;
-    return false;
-}
-
-function isAcceptedFreeKey(key: string): boolean {
-    return key.startsWith("sk-or-");
-}
-
 function formatFriendlyLlmError(raw?: string | null): string {
     const text = (raw || "").trim();
     if (!text) return "Request failed. Please try again.";
@@ -190,7 +178,6 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     vLLM: ["Any HuggingFace compatible model"]
 };
 
-const OPENROUTER_FREE_EVAL_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 const OPENROUTER_AGENT_GUIDE_URL =
     process.env.NEXT_PUBLIC_OPENROUTER_AGENT_GUIDE_URL ||
     "https://docs.google.com/document/d/1I52n_83sp5aRJh_VQLU6uYklMK3qiTng-WAdG3Bypfo/edit?usp=sharing";
@@ -270,7 +257,6 @@ export function CandidateLlmKeysPanel({
     const [voiceUpdatingId, setVoiceUpdatingId] = useState<number | null>(null);
     const [defaultUpdatingId, setDefaultUpdatingId] = useState<number | null>(null);
     const [modalOpen, setModalOpen] = useState(false);
-    const [modalMode, setModalMode] = useState<"free" | "paid">("paid");
     const [editRow, setEditRow] = useState<LlmKeyRow | null>(null);
     const [formProvider, setFormProvider] = useState<ProviderId>("OpenAI");
     const [formKey, setFormKey] = useState("");
@@ -515,7 +501,6 @@ export function CandidateLlmKeysPanel({
 
     const openAddModal = () => {
         setEditRow(null);
-        setModalMode("paid");
         setFormProvider("OpenAI");
         setFormModel(MODELS_BY_PROVIDER.OpenAI[0]);
         setFormKey("");
@@ -525,34 +510,14 @@ export function CandidateLlmKeysPanel({
         setModalOpen(true);
     };
 
-    const switchModalMode = (nextMode: "free" | "paid") => {
-        if (nextMode === modalMode) return;
-        setModalMode(nextMode);
-        setFormKey("");
-        setFormVoice("no");
-        setDetectionResult(null);
-        setDynamicModels([]);
-        if (nextMode === "free") {
-            setFormProvider("OpenRouter");
-            setFormModel(OPENROUTER_FREE_EVAL_MODEL);
-        } else {
-            setFormProvider("OpenAI");
-            setFormModel(MODELS_BY_PROVIDER.OpenAI[0]);
-        }
-    };
-
     const openEditModal = (row: LlmKeyRow) => {
         const provider = normalizeProvider(row.provider_name);
-        const freeRow = isFreeKeyRow(row);
         setEditRow(row);
-        setModalMode(freeRow ? "free" : "paid");
         setFormProvider(provider);
         setFormModel(
-            freeRow
-                ? OPENROUTER_FREE_EVAL_MODEL
-                : row.model_name && MODELS_BY_PROVIDER[provider].includes(row.model_name)
-                    ? row.model_name
-                    : MODELS_BY_PROVIDER[provider][0]
+            row.model_name && MODELS_BY_PROVIDER[provider].includes(row.model_name)
+                ? row.model_name
+                : MODELS_BY_PROVIDER[provider][0]
         );
         setFormKey("");
         setFormVoice(row.voice_enabled ? "yes" : "no");
@@ -817,12 +782,6 @@ export function CandidateLlmKeysPanel({
             toast.error("Enter your API key.");
             return;
         }
-        if (modalMode === "free" && !editRow && !isAcceptedFreeKey(k)) {
-            const errMsg = "OpenRouter requires an OpenRouter (sk-or-v1-) key. Switch to the other tab for other providers.";
-            setDetectionResult({ provider: formProvider, status: "invalid", message: errMsg });
-            toast.error(errMsg);
-            return;
-        }
 
         setFormSaving(true);
         try {
@@ -838,9 +797,7 @@ export function CandidateLlmKeysPanel({
             if (!editRow || k) {
                 detectRes = await apiFetch("coderpad/me/llm-keys/detect-and-validate", {
                     method: "POST",
-                    body: modalMode === "free"
-                        ? { api_key: k, provider_name: "OpenRouter" }
-                        : { api_key: k },
+                    body: { api_key: k },
                 });
                 const status = detectRes?.status || "invalid";
                 const msg = detectRes?.message || "Invalid or inactive API key. Please check your key and try again.";
@@ -876,11 +833,11 @@ export function CandidateLlmKeysPanel({
                 });
                 toast.success("LLM key updated.");
             } else {
-                let targetProvider = modalMode === "free" ? "OpenRouter" : formProvider;
-                let targetModel = modalMode === "free" ? OPENROUTER_FREE_EVAL_MODEL : formModel;
+                let targetProvider = formProvider;
+                let targetModel = formModel;
 
-                // Use validated provider/model in paid mode; keep Nemotron 3.5 Super VL evaluation model in free mode
-                if (modalMode !== "free" && detectRes && detectRes.detected_provider && detectRes.detected_provider !== "Unknown") {
+                // Use validated provider/model when auto-detected
+                if (detectRes && detectRes.detected_provider && detectRes.detected_provider !== "Unknown") {
                     targetProvider = normalizeProvider(detectRes.detected_provider);
                     targetModel = detectRes.default_model || detectRes.available_models?.[0] || MODELS_BY_PROVIDER[targetProvider]?.[0] || targetModel;
                 }
@@ -942,12 +899,6 @@ export function CandidateLlmKeysPanel({
             toast.error("Enter your API key to validate.");
             return;
         }
-        if (modalMode === "free" && !editRow && !isAcceptedFreeKey(k)) {
-            const errMsg = "OpenRouter requires an OpenRouter (sk-or-v1-) key. Switch to the other tab for other providers.";
-            setDetectionResult({ provider: formProvider, status: "invalid", message: errMsg });
-            toast.error(errMsg);
-            return;
-        }
 
         if (!editRow || k) {
             toast.loading("Validating...", { id: "validate-toast" });
@@ -955,16 +906,14 @@ export function CandidateLlmKeysPanel({
             try {
                 const res = await apiFetch("coderpad/me/llm-keys/detect-and-validate", {
                     method: "POST",
-                    body: modalMode === "free"
-                        ? { api_key: k, provider_name: "OpenRouter" }
-                        : { api_key: k },
+                    body: { api_key: k },
                 });
                 const status: ValidationStatus = res?.status || "invalid";
                 const provName = res?.detected_provider ? normalizeProvider(res.detected_provider) : formProvider;
                 const available = Array.isArray(res?.available_models) && res.available_models.length > 0
                     ? res.available_models
                     : (MODELS_BY_PROVIDER[provName] || ["default"]);
-                if (modalMode !== "free" && res?.detected_provider && res.detected_provider !== "Unknown") {
+                if (res?.detected_provider && res.detected_provider !== "Unknown") {
                     setFormProvider(provName);
                     setDynamicModels(available);
                     setFormModel(res.default_model || available[0]);
@@ -1098,186 +1047,86 @@ export function CandidateLlmKeysPanel({
                                     <DialogDescription className="text-xs leading-relaxed">
                                         {editRow
                                             ? "Update this key’s provider, model, or speech settings. Leave the API key blank to keep the current value."
-                                            : modalMode === "free"
-                                                ? "Models (Fish Audio & NVIDIA Nemotron 3.5 Super VL) run through OpenRouter. Paste your OpenRouter key below."
-                                                : "Add another API key. Existing keys are kept."}
+                                            : "Add another API key. Existing keys are kept."}
                                     </DialogDescription>
                                 </DialogHeader>
                             </div>
 
                             <div className="px-6 py-4 space-y-4 flex-1 flex flex-col justify-start">
-                                {!editRow && (
-                                    <div className="grid grid-cols-2 rounded-lg bg-gray-100 dark:bg-gray-800 p-1">
-                                        <button
-                                            type="button"
-                                            onClick={() => switchModalMode("free")}
-                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${modalMode === "free"
-                                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
-                                                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-                                                }`}
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                                    <div className="min-w-0">
+                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+                                            Provider
+                                        </Label>
+                                        <Select
+                                            value={formProvider}
+                                            onValueChange={(val) => onProviderChange(val as ProviderId)}
                                         >
-                                            OpenRouter
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => switchModalMode("paid")}
-                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${modalMode === "paid"
-                                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
-                                                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-                                                }`}
+                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                <SelectValue placeholder="Select provider" />
+                                            </SelectTrigger>
+                                            <SelectContent nativeScroll>
+                                                {PROVIDERS.map((p) => (
+                                                    <SelectItem key={p.id} value={p.id}>
+                                                        {p.label}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="min-w-0 sm:col-span-1">
+                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+                                            Model
+                                        </Label>
+                                        <Select
+                                            value={formModel}
+                                            onValueChange={setFormModel}
                                         >
-                                            OPEN AI API key
-                                        </button>
-                                    </div>
-                                )}
-
-                                {modalMode === "free" && !editRow ? (
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                                        <div className="min-w-0">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                                Provider
-                                            </Label>
-                                            <Select
-                                                value="OpenRouter"
-                                                onValueChange={() => {
-                                                    setFormProvider("OpenRouter");
-                                                }}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="OpenRouter" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="OpenRouter">OpenRouter</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-
-                                        <div className="min-w-0">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                                Models
-                                            </Label>
-                                            <Select value="free-bundle" onValueChange={() => { }}>
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-gray-50 dark:bg-gray-800/70">
-                                                    <SelectValue placeholder="Fish Audio & NVIDIA Nemotron 3.5 Super VL" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="free-bundle" className="hidden">
-                                                        Fish Audio & NVIDIA Nemotron 3.5 Super VL
+                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                <SelectValue placeholder="Select model" />
+                                            </SelectTrigger>
+                                            <SelectContent nativeScroll>
+                                                {(dynamicModels.length > 0
+                                                    ? dynamicModels
+                                                    : (MODELS_BY_PROVIDER[formProvider] || ["default"])
+                                                ).map((m) => (
+                                                    <SelectItem key={m} value={m}>
+                                                        {m}
                                                     </SelectItem>
-                                                    <SelectItem value="fish-audio/transcribe-2-pro:free" disabled>
-                                                        fish-audio/transcribe-2-pro:free (Transcript)
-                                                    </SelectItem>
-                                                    <SelectItem value="nvidia/nemotron-3.5-super-vl:free" disabled>
-                                                        nvidia/nemotron-3.5-super-vl:free (Evaluation)
-                                                    </SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-
-                                        <div className="min-w-0">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
-                                                Speech enabled
-                                                <Mic
-                                                    className={`h-3.5 w-3.5 ${formVoice === "yes"
-                                                        ? "text-emerald-600"
-                                                        : "text-gray-400"
-                                                        }`}
-                                                />
-                                            </Label>
-                                            <Select
-                                                value={formVoice}
-                                                onValueChange={(val) => setFormVoice(val as "yes" | "no")}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="Speech enabled" />
-                                                </SelectTrigger>
-                                                <SelectContent className="max-h-44">
-                                                    <SelectItem value="no">No</SelectItem>
-                                                    <SelectItem value="yes">Yes</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
                                     </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                                        <div className="min-w-0">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                                Provider
-                                            </Label>
-                                            <Select
-                                                value={formProvider}
-                                                onValueChange={(val) => onProviderChange(val as ProviderId)}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="Select provider" />
-                                                </SelectTrigger>
-                                                <SelectContent nativeScroll>
-                                                    {PROVIDERS.map((p) => (
-                                                        <SelectItem key={p.id} value={p.id}>
-                                                            {p.label}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
 
-                                        <div className="min-w-0 sm:col-span-1">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                                Model
-                                            </Label>
-                                            <Select
-                                                value={formModel}
-                                                onValueChange={setFormModel}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="Select model" />
-                                                </SelectTrigger>
-                                                <SelectContent nativeScroll>
-                                                    {(dynamicModels.length > 0
-                                                        ? dynamicModels
-                                                        : (MODELS_BY_PROVIDER[formProvider] || ["default"])
-                                                    ).map((m) => (
-                                                        <SelectItem key={m} value={m}>
-                                                            {m}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-
-                                        <div className="min-w-0">
-                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
-                                                Speech enabled
-                                                <Mic
-                                                    className={`h-3.5 w-3.5 ${formVoice === "yes"
-                                                        ? "text-emerald-600"
-                                                        : "text-gray-400"
-                                                        }`}
-                                                />
-                                            </Label>
-                                            <Select
-                                                value={formVoice}
-                                                onValueChange={(val) => setFormVoice(val as "yes" | "no")}
-                                            >
-                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                    <SelectValue placeholder="Speech enabled" />
-                                                </SelectTrigger>
-                                                <SelectContent className="max-h-44">
-                                                    <SelectItem value="no">No</SelectItem>
-                                                    <SelectItem value="yes">Yes</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
+                                    <div className="min-w-0">
+                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
+                                            Speech enabled
+                                            <Mic
+                                                className={`h-3.5 w-3.5 ${formVoice === "yes"
+                                                    ? "text-emerald-600"
+                                                    : "text-gray-400"
+                                                    }`}
+                                            />
+                                        </Label>
+                                        <Select
+                                            value={formVoice}
+                                            onValueChange={(val) => setFormVoice(val as "yes" | "no")}
+                                        >
+                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                <SelectValue placeholder="Speech enabled" />
+                                            </SelectTrigger>
+                                            <SelectContent className="max-h-44">
+                                                <SelectItem value="no">No</SelectItem>
+                                                <SelectItem value="yes">Yes</SelectItem>
+                                            </SelectContent>
+                                        </Select>
                                     </div>
-                                )}
+                                </div>
 
                                 <div className="min-w-0">
                                     <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                        {modalMode === "free" && !editRow
-                                            ? "OpenRouter API key"
-                                            : editRow
-                                                ? "API key (optional)"
-                                                : "API key"}
+                                        {editRow ? "API key (optional)" : "API key"}
                                     </Label>
                                     <Input
                                         type="password"
@@ -1287,26 +1136,6 @@ export function CandidateLlmKeysPanel({
                                             setFormKey(val);
 
                                             const trimmed = val.trim();
-                                            if (modalMode === "free" && !editRow) {
-                                                if (!trimmed) {
-                                                    setDetectionResult(null);
-                                                    return;
-                                                }
-                                                if (!isAcceptedFreeKey(trimmed)) {
-                                                    setDetectionResult({
-                                                        provider: "OpenRouter",
-                                                        status: "invalid",
-                                                        message:
-                                                            "Only OpenRouter (sk-or-v1-) keys are accepted here. Switch to the other tab for other providers.",
-                                                    });
-                                                    return;
-                                                }
-                                                setFormProvider("OpenRouter");
-                                                setFormModel(OPENROUTER_FREE_EVAL_MODEL);
-                                                void runKeyDetection(val, OPENROUTER_FREE_EVAL_MODEL);
-                                                return;
-                                            }
-
                                             if (trimmed.startsWith("sk-ant-")) {
                                                 onProviderChange("Claude");
                                             } else if (trimmed.startsWith("AIza") || trimmed.startsWith("AQ.") || trimmed.startsWith("AQ")) {
@@ -1329,14 +1158,12 @@ export function CandidateLlmKeysPanel({
                                         placeholder={
                                             editRow
                                                 ? "Leave blank to keep current key"
-                                                : modalMode === "free"
-                                                    ? "Paste key (starts with sk-or-v1-)"
-                                                    : "Paste API key (Provider & Models auto-detected)"
+                                                : "Paste API key (Provider & Models auto-detected)"
                                         }
                                         className="mt-1 h-9 font-mono text-sm"
                                         autoComplete="new-password"
                                     />
-                                    {modalMode === "free" && !editRow && (
+                                    {formProvider === "OpenRouter" && !editRow && (
                                         <>
                                             <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                                                 No key yet? Create one at{" "}
