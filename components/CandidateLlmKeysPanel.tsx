@@ -191,7 +191,9 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
 };
 
 const OPENROUTER_FREE_EVAL_MODEL = "nvidia/nemotron-3.5-super-vl:free";
-
+const OPENROUTER_AGENT_GUIDE_URL =
+    process.env.NEXT_PUBLIC_OPENROUTER_AGENT_GUIDE_URL ||
+    "https://docs.google.com/document/d/1I52n_83sp5aRJh_VQLU6uYklMK3qiTng-WAdG3Bypfo/edit?usp=sharing";
 const fieldSelectClassName =
     "mt-1 w-full rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm h-9";
 
@@ -1087,7 +1089,7 @@ export function CandidateLlmKeysPanel({
                     </div>
 
                     <Dialog open={modalOpen} onOpenChange={(open) => !open && closeModal()}>
-                        <DialogContent className="max-w-[min(42rem,95vw)] sm:max-w-3xl gap-0 p-0 overflow-hidden min-h-[420px] flex flex-col justify-between">
+                        <DialogContent className="max-w-[min(42rem,95vw)] sm:max-w-3xl gap-0 p-0 overflow-hidden flex flex-col justify-between">
                             <div className="px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-800 shrink-0">
                                 <DialogHeader className="space-y-1 text-left">
                                     <DialogTitle className="text-base">
@@ -1109,22 +1111,20 @@ export function CandidateLlmKeysPanel({
                                         <button
                                             type="button"
                                             onClick={() => switchModalMode("free")}
-                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
-                                                modalMode === "free"
-                                                    ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
-                                                    : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-                                            }`}
+                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${modalMode === "free"
+                                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
+                                                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+                                                }`}
                                         >
                                             OpenRouter
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => switchModalMode("paid")}
-                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
-                                                modalMode === "paid"
-                                                    ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
-                                                    : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-                                            }`}
+                                            className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${modalMode === "paid"
+                                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-sm"
+                                                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+                                                }`}
                                         >
                                             OPEN AI API key
                                         </button>
@@ -1156,7 +1156,7 @@ export function CandidateLlmKeysPanel({
                                             <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
                                                 Models
                                             </Label>
-                                            <Select value="free-bundle" onValueChange={() => {}}>
+                                            <Select value="free-bundle" onValueChange={() => { }}>
                                                 <SelectTrigger className="mt-1 h-9 w-full bg-gray-50 dark:bg-gray-800/70">
                                                     <SelectValue placeholder="Fish Audio & NVIDIA Nemotron 3.5 Super VL" />
                                                 </SelectTrigger>
@@ -1179,8 +1179,8 @@ export function CandidateLlmKeysPanel({
                                                 Speech enabled
                                                 <Mic
                                                     className={`h-3.5 w-3.5 ${formVoice === "yes"
-                                                            ? "text-emerald-600"
-                                                            : "text-gray-400"
+                                                        ? "text-emerald-600"
+                                                        : "text-gray-400"
                                                         }`}
                                                 />
                                             </Label>
@@ -1200,75 +1200,75 @@ export function CandidateLlmKeysPanel({
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                                    <div className="min-w-0">
-                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                            Provider
-                                        </Label>
-                                        <Select
-                                            value={formProvider}
-                                            onValueChange={(val) => onProviderChange(val as ProviderId)}
-                                        >
-                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                <SelectValue placeholder="Select provider" />
-                                            </SelectTrigger>
-                                            <SelectContent nativeScroll>
-                                                {PROVIDERS.map((p) => (
-                                                    <SelectItem key={p.id} value={p.id}>
-                                                        {p.label}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
+                                        <div className="min-w-0">
+                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+                                                Provider
+                                            </Label>
+                                            <Select
+                                                value={formProvider}
+                                                onValueChange={(val) => onProviderChange(val as ProviderId)}
+                                            >
+                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                    <SelectValue placeholder="Select provider" />
+                                                </SelectTrigger>
+                                                <SelectContent nativeScroll>
+                                                    {PROVIDERS.map((p) => (
+                                                        <SelectItem key={p.id} value={p.id}>
+                                                            {p.label}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
 
-                                    <div className="min-w-0 sm:col-span-1">
-                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                            Model
-                                        </Label>
-                                        <Select
-                                            value={formModel}
-                                            onValueChange={setFormModel}
-                                        >
-                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                <SelectValue placeholder="Select model" />
-                                            </SelectTrigger>
-                                            <SelectContent nativeScroll>
-                                                {(dynamicModels.length > 0
-                                                    ? dynamicModels
-                                                    : (MODELS_BY_PROVIDER[formProvider] || ["default"])
-                                                ).map((m) => (
-                                                    <SelectItem key={m} value={m}>
-                                                        {m}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
+                                        <div className="min-w-0 sm:col-span-1">
+                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+                                                Model
+                                            </Label>
+                                            <Select
+                                                value={formModel}
+                                                onValueChange={setFormModel}
+                                            >
+                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                    <SelectValue placeholder="Select model" />
+                                                </SelectTrigger>
+                                                <SelectContent nativeScroll>
+                                                    {(dynamicModels.length > 0
+                                                        ? dynamicModels
+                                                        : (MODELS_BY_PROVIDER[formProvider] || ["default"])
+                                                    ).map((m) => (
+                                                        <SelectItem key={m} value={m}>
+                                                            {m}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
 
-                                    <div className="min-w-0">
-                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
-                                            Speech enabled
-                                            <Mic
-                                                className={`h-3.5 w-3.5 ${formVoice === "yes"
+                                        <div className="min-w-0">
+                                            <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
+                                                Speech enabled
+                                                <Mic
+                                                    className={`h-3.5 w-3.5 ${formVoice === "yes"
                                                         ? "text-emerald-600"
                                                         : "text-gray-400"
-                                                    }`}
-                                            />
-                                        </Label>
-                                        <Select
-                                            value={formVoice}
-                                            onValueChange={(val) => setFormVoice(val as "yes" | "no")}
-                                        >
-                                            <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
-                                                <SelectValue placeholder="Speech enabled" />
-                                            </SelectTrigger>
-                                            <SelectContent className="max-h-44">
-                                                <SelectItem value="no">No</SelectItem>
-                                                <SelectItem value="yes">Yes</SelectItem>
-                                            </SelectContent>
-                                        </Select>
+                                                        }`}
+                                                />
+                                            </Label>
+                                            <Select
+                                                value={formVoice}
+                                                onValueChange={(val) => setFormVoice(val as "yes" | "no")}
+                                            >
+                                                <SelectTrigger className="mt-1 h-9 w-full bg-white dark:bg-gray-800">
+                                                    <SelectValue placeholder="Speech enabled" />
+                                                </SelectTrigger>
+                                                <SelectContent className="max-h-44">
+                                                    <SelectItem value="no">No</SelectItem>
+                                                    <SelectItem value="yes">Yes</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
                                     </div>
-                                </div>
                                 )}
 
                                 <div className="min-w-0">
@@ -1336,47 +1336,83 @@ export function CandidateLlmKeysPanel({
                                         className="mt-1 h-9 font-mono text-sm"
                                         autoComplete="new-password"
                                     />
-                                </div>
-
-                                {/* Reserved min-height container for Live Detection & Validation Status */}
-                                <div className="min-h-[56px] flex flex-col justify-center">
-                                    {autoDetecting && (
-                                        <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
-                                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                                            <span>Auto-detecting provider and fetching supported models…</span>
-                                        </div>
-                                    )}
-
-                                    {detectionResult && !autoDetecting && (
-                                        <div
-                                            className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
-                                                    ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
-                                                    : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
-                                                }`}
-                                        >
-                                            <div className="flex items-center gap-2 font-semibold">
-                                                {detectionResult.status === "active" ? (
-                                                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                                ) : (
-                                                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                                                )}
-                                                <span>
-                                                    {detectionResult.status === "active"
-                                                        ? `Provider Detected: ${detectionResult.provider}`
-                                                        : `Provider Detection / Validation Error`}
-                                                </span>
-                                            </div>
-                                            <p className="text-[11px] opacity-90">
-                                                {detectionResult.message}
+                                    {modalMode === "free" && !editRow && (
+                                        <>
+                                            <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                                                No key yet? Create one at{" "}
+                                                <a
+                                                    href="https://openrouter.ai"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="text-blue-600 dark:text-blue-400 underline hover:opacity-80"
+                                                >
+                                                    openrouter.ai
+                                                </a>
+                                                , then paste it here.
                                             </p>
-                                            {detectionResult.status === "active" && (
-                                                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                                                    Found {detectionResult.models?.length || 0} supported models. Default selected: <strong>{detectionResult.defaultModel}</strong>
-                                                </p>
-                                            )}
-                                        </div>
+                                            <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3">
+                                                <div className="space-y-0.5">
+                                                    <p className="text-sm font-bold text-gray-900 dark:text-white">
+                                                        Need help creating an OpenRouter key?
+                                                    </p>
+                                                    <p className="text-xs text-gray-600 dark:text-gray-300">
+                                                        Open the step-by-step guide, create your key, and paste it above.
+                                                    </p>
+                                                </div>
+                                                <Button
+                                                    asChild
+                                                    size="sm"
+                                                    className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                                                >
+                                                    <a
+                                                        href={OPENROUTER_AGENT_GUIDE_URL}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >
+                                                        Get guide
+                                                    </a>
+                                                </Button>
+                                            </div>
+                                        </>
                                     )}
                                 </div>
+
+                                {autoDetecting && (
+                                    <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                        <span>Auto-detecting provider and fetching supported models…</span>
+                                    </div>
+                                )}
+
+                                {detectionResult && !autoDetecting && (
+                                    <div
+                                        className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
+                                            ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+                                            : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                                            }`}
+                                    >
+                                        <div className="flex items-center gap-2 font-semibold">
+                                            {detectionResult.status === "active" ? (
+                                                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                            ) : (
+                                                <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                                            )}
+                                            <span>
+                                                {detectionResult.status === "active"
+                                                    ? `Provider Detected: ${detectionResult.provider}`
+                                                    : `Provider Detection / Validation Error`}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] opacity-90">
+                                            {detectionResult.message}
+                                        </p>
+                                        {detectionResult.status === "active" && (
+                                            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                                Found {detectionResult.models?.length || 0} supported models. Default selected: <strong>{detectionResult.defaultModel}</strong>
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             <DialogFooter className="px-6 py-3 border-t border-gray-100 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/50 flex-row justify-end gap-2 sm:space-x-2">
@@ -1521,8 +1557,8 @@ export function CandidateLlmKeysPanel({
                                                     <div className="flex items-center gap-1">
                                                         <select
                                                             className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold min-w-[3.75rem] disabled:opacity-60 ${row.voice_enabled
-                                                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
-                                                                    : "border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"
+                                                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+                                                                : "border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"
                                                                 }`}
                                                             value={row.voice_enabled ? "yes" : "no"}
                                                             disabled={voiceUpdatingId === row.id}
@@ -1542,8 +1578,8 @@ export function CandidateLlmKeysPanel({
                                                         ) : (
                                                             <Mic
                                                                 className={`h-3.5 w-3.5 shrink-0 ${row.voice_enabled
-                                                                        ? "text-emerald-600 dark:text-emerald-400"
-                                                                        : "text-gray-300 dark:text-gray-600"
+                                                                    ? "text-emerald-600 dark:text-emerald-400"
+                                                                    : "text-gray-300 dark:text-gray-600"
                                                                     }`}
                                                                 aria-hidden
                                                             />
@@ -1713,22 +1749,20 @@ export function CandidateLlmKeysPanel({
                         {testResult?.results.map((item) => (
                             <div
                                 key={item.model}
-                                className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                                    item.success
-                                        ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30"
-                                        : "border-rose-200 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30"
-                                }`}
+                                className={`p-3 rounded-xl border text-xs space-y-1.5 ${item.success
+                                    ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30"
+                                    : "border-rose-200 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30"
+                                    }`}
                             >
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="font-mono font-semibold text-gray-900 dark:text-gray-100 break-all">
                                         {item.model}
                                     </span>
                                     <span
-                                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                            item.success
-                                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
-                                                : "bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300"
-                                        }`}
+                                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${item.success
+                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
+                                            : "bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300"
+                                            }`}
                                     >
                                         {item.success ? "PASSED" : "FAILED"}
                                     </span>
