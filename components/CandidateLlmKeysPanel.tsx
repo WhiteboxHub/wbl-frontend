@@ -41,17 +41,77 @@ type ValidationStatus = "active" | "inactive" | "invalid" | "checking";
 
 type ProviderId = "OpenAI" | "Claude" | "Gemini" | "Mistral" | "Llama" | "Grok" | "DeepSeek" | "Cohere" | "Together" | "Perplexity" | "Groq" | "AzureOpenAI" | "AWSBedrock" | "VertexAI" | "OpenRouter" | "HuggingFace" | "NvidiaNIM" | "Fireworks" | "Cerebras" | "AI21" | "SambaNova" | "IBMWatsonx" | "Qwen" | "Moonshot" | "ZeroOneAI" | "Ollama" | "LMStudio" | "vLLM";
 
+type LlmKeyModelTestResult = {
+    model: string;
+    success: boolean;
+    latency_ms: number;
+    json_verified: boolean;
+    response_text?: string | null;
+    tokens_used?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null;
+    error?: string | null;
+};
+
+type LlmKeyTestResult = {
+    id: number;
+    provider_name: string;
+    overall_success: boolean;
+    message: string;
+    account_credits?: Record<string, unknown> | null;
+    tokens_remaining?: number | null;
+    requests_remaining?: number | null;
+    results: LlmKeyModelTestResult[];
+};
+
 type LlmKeyRow = {
     id: number;
     provider_name: string;
     masked_key: string;
     model_name: string | null;
+    mode?: "free" | "paid";
+    cost?: "free" | "paid";
     entry_date: string | null;
     voice_enabled: boolean;
     is_default: boolean;
     validation_status: ValidationStatus;
     validation_message: string | null;
 };
+
+function formatFriendlyLlmError(raw?: string | null): string {
+    const text = (raw || "").trim();
+    if (!text) return "Request failed. Please try again.";
+    const lower = text.toLowerCase();
+
+    if (
+        lower.includes("credit_balance_exhausted") ||
+        lower.includes("insufficient_quota") ||
+        lower.includes("no credits remaining") ||
+        lower.includes("exceeded your current quota") ||
+        lower.includes("402")
+    ) {
+        return "No credits remaining on this key. Please add credits or use another valid key.";
+    }
+    if (
+        lower.includes("invalid_api_key") ||
+        lower.includes("invalid api key") ||
+        lower.includes("incorrect api key") ||
+        lower.includes("unauthorized") ||
+        lower.includes("(401)")
+    ) {
+        return "Invalid or expired API key. Please check your key and try again.";
+    }
+    if (lower.includes("rate limit") || lower.includes("(429)")) {
+        return "Rate limit reached. Please wait a moment and try again.";
+    }
+    if (lower.includes("(404)") || lower.includes("model_not_found")) {
+        return "Selected model is currently unavailable. Please try again later.";
+    }
+
+    const jsonMsgMatch = text.match(/"message"\s*:\s*"([^"]+)"/);
+    if (jsonMsgMatch?.[1]) {
+        return jsonMsgMatch[1];
+    }
+    return text.length > 140 ? `${text.slice(0, 140)}…` : text;
+}
 
 const PROVIDERS: { id: ProviderId; label: string }[] = [
     { id: "OpenAI", label: "OpenAI" },
@@ -99,7 +159,10 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     AzureOpenAI: ["gpt-4o", "gpt-4o-mini", "gpt-35-turbo"],
     AWSBedrock: ["Claude", "Llama", "Nova", "Titan", "Mistral", "Cohere", "AI21"],
     VertexAI: ["Gemini", "Claude", "Llama", "Mistral", "Imagen"],
-    OpenRouter: ["OpenAI Models", "Claude Models", "Gemini Models", "Llama Models", "Qwen Models", "DeepSeek Models", "Mistral Models"],
+    OpenRouter: [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "fish-audio/transcribe-2-pro:free",
+    ],
     HuggingFace: ["Llama", "Qwen", "Mistral", "Gemma", "Falcon", "Phi", "DeepSeek", "FLAN-T5"],
     NvidiaNIM: ["Llama", "Nemotron", "Mistral", "DeepSeek"],
     Fireworks: ["Llama", "Mixtral", "DeepSeek", "Qwen", "Mistral"],
@@ -115,6 +178,9 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     vLLM: ["Any HuggingFace compatible model"]
 };
 
+const OPENROUTER_AGENT_GUIDE_URL =
+    process.env.NEXT_PUBLIC_OPENROUTER_AGENT_GUIDE_URL ||
+    "https://docs.google.com/document/d/1UNF6dNdKvv08JTizwores_nQqnuEaiZGWoOVosw1pTA/edit?usp=sharing";
 const fieldSelectClassName =
     "mt-1 w-full rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm h-9";
 
@@ -186,6 +252,8 @@ export function CandidateLlmKeysPanel({
     const isMounted = useRef(true);
     const [revealingId, setRevealingId] = useState<number | null>(null);
     const [validatingId, setValidatingId] = useState<number | null>(null);
+    const [testingId, setTestingId] = useState<number | null>(null);
+    const [testResult, setTestResult] = useState<LlmKeyTestResult | null>(null);
     const [voiceUpdatingId, setVoiceUpdatingId] = useState<number | null>(null);
     const [defaultUpdatingId, setDefaultUpdatingId] = useState<number | null>(null);
     const [modalOpen, setModalOpen] = useState(false);
@@ -224,7 +292,10 @@ export function CandidateLlmKeysPanel({
         const firstActive = currentRows.find((r) => r.validation_status === "active");
 
         if (firstActive) {
-            void apiFetch(`coderpad/me/llm-keys/${firstActive.id}/set-default`, { method: "POST" }).catch(() => {});
+            void apiFetch(`coderpad/me/llm-keys/${firstActive.id}/is-default`, {
+                method: "PATCH",
+                body: { is_default: true },
+            }).catch(() => { });
             return currentRows.map((r) => ({
                 ...r,
                 is_default: r.id === firstActive.id,
@@ -330,6 +401,8 @@ export function CandidateLlmKeysPanel({
                     masked_key: string;
                     api_key?: string | null;
                     model_name?: string | null;
+                    mode?: "free" | "paid";
+                    cost?: "free" | "paid";
                     entry_date?: string | null;
                     voice_enabled?: boolean;
                     is_default?: boolean;
@@ -346,6 +419,8 @@ export function CandidateLlmKeysPanel({
                         provider_name: k.provider_name,
                         masked_key: k.masked_key,
                         model_name: k.model_name ?? null,
+                        mode: k.mode,
+                        cost: k.cost,
                         entry_date: k.entry_date ?? null,
                         voice_enabled: parseBoolFlag(k.voice_enabled),
                         is_default: parseBoolFlag(k.is_default),
@@ -355,7 +430,7 @@ export function CandidateLlmKeysPanel({
                     };
                 }
             );
-            if (currentLoadCount !== loadCountRef.current || !isMounted.current) return;
+            if (currentLoadCount !== loadCountRef.current || !isMounted.current) return [];
             setRows(list);
             if (list.length > 0) {
                 void validateAllKeys(list);
@@ -383,17 +458,19 @@ export function CandidateLlmKeysPanel({
             } else {
                 setRevealed({});
             }
+            return list;
         } catch (err: unknown) {
             const e = err as { body?: { detail?: string }; status?: number };
             const detail =
                 typeof e?.body?.detail === "string" ? e.body.detail : null;
-            if (currentLoadCount !== loadCountRef.current || !isMounted.current) return;
+            if (currentLoadCount !== loadCountRef.current || !isMounted.current) return [];
             if (e?.status === 404) {
                 toast.error(detail ?? "Candidate profile not found.");
             } else {
                 toast.error(detail ?? "Could not load your LLM keys.");
             }
             setRows([]);
+            return [];
         } finally {
             if (currentLoadCount === loadCountRef.current && isMounted.current) {
                 setLoading(false);
@@ -456,7 +533,7 @@ export function CandidateLlmKeysPanel({
         setFormModel(models[0]);
     }, []);
 
-    const runKeyDetection = useCallback(async (keyVal: string) => {
+    const runKeyDetection = useCallback(async (keyVal: string, preserveModel?: string) => {
         const trimmed = keyVal.trim();
         if (!trimmed || trimmed.length < 8) {
             setDetectionResult(null);
@@ -477,7 +554,11 @@ export function CandidateLlmKeysPanel({
                     ? res.available_models
                     : fallback;
                 setDynamicModels(available);
-                setFormModel(res.default_model || available[0] || fallback[0]);
+                if (preserveModel && available.includes(preserveModel)) {
+                    setFormModel(preserveModel);
+                } else if (!preserveModel) {
+                    setFormModel(res.default_model || available[0] || fallback[0]);
+                }
                 setDetectionResult({
                     provider: res.display_name || res.detected_provider,
                     status: res.status,
@@ -577,9 +658,9 @@ export function CandidateLlmKeysPanel({
             if (hit.status === "active") {
                 toast.success(`${row.provider_name} API Key is valid & active!`);
             } else if (hit.status === "invalid") {
-                toast.error(`${row.provider_name} API Key is invalid.`);
+                toast.error(hit.message || `${row.provider_name} API Key is invalid.`);
             } else {
-                toast.error(`${row.provider_name} API Key is inactive.`);
+                toast.error(hit.message || `${row.provider_name} API Key is inactive.`);
             }
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : "Validation failed";
@@ -597,6 +678,31 @@ export function CandidateLlmKeysPanel({
             toast.error(msg);
         } finally {
             setValidatingId(null);
+        }
+    };
+
+    const testRow = async (row: LlmKeyRow) => {
+        setTestingId(row.id);
+        try {
+            const res = (await apiFetch(`coderpad/me/llm-keys/${row.id}/test`, {
+                method: "POST",
+            })) as LlmKeyTestResult;
+            setTestResult(res);
+            applyValidationResults([
+                {
+                    id: row.id,
+                    status: res.overall_success ? "active" : "inactive",
+                    message: res.message,
+                },
+            ]);
+            if (res.overall_success) {
+                toast.success(`${row.provider_name}: ${res.message}`);
+            }
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "Live key test failed";
+            toast.error(msg);
+        } finally {
+            setTestingId(null);
         }
     };
 
@@ -679,8 +785,37 @@ export function CandidateLlmKeysPanel({
 
         setFormSaving(true);
         try {
+            let detectRes: {
+                detected_provider?: string;
+                display_name?: string;
+                status?: ValidationStatus;
+                message?: string;
+                available_models?: string[];
+                default_model?: string;
+            } | null = null;
+
+            if (!editRow || k) {
+                detectRes = await apiFetch("coderpad/me/llm-keys/detect-and-validate", {
+                    method: "POST",
+                    body: { api_key: k },
+                });
+                const status = detectRes?.status || "invalid";
+                const msg = detectRes?.message || "Invalid or inactive API key. Please check your key and try again.";
+                setDetectionResult({
+                    provider: detectRes?.display_name || detectRes?.detected_provider || formProvider,
+                    status,
+                    message: msg,
+                    models: detectRes?.available_models,
+                    defaultModel: detectRes?.default_model,
+                });
+                if (status !== "active") {
+                    toast.error(msg);
+                    return;
+                }
+            }
+
             let savedId = editRow?.id;
-            if (editRow) {
+            if (editRow && editRow.id != null) {
                 const body: {
                     provider_name: string;
                     model_name: string;
@@ -701,18 +836,10 @@ export function CandidateLlmKeysPanel({
                 let targetProvider = formProvider;
                 let targetModel = formModel;
 
-                // Live auto-detection before saving so candidate never needs to select provider or model manually
-                try {
-                    const detectRes = await apiFetch("coderpad/me/llm-keys/detect-and-validate", {
-                        method: "POST",
-                        body: { api_key: k },
-                    });
-                    if (detectRes && detectRes.detected_provider && detectRes.detected_provider !== "Unknown") {
-                        targetProvider = normalizeProvider(detectRes.detected_provider);
-                        targetModel = detectRes.default_model || detectRes.available_models?.[0] || MODELS_BY_PROVIDER[targetProvider]?.[0] || targetModel;
-                    }
-                } catch {
-                    /* fallback to form values */
+                // Use validated provider/model when auto-detected
+                if (detectRes && detectRes.detected_provider && detectRes.detected_provider !== "Unknown") {
+                    targetProvider = normalizeProvider(detectRes.detected_provider);
+                    targetModel = detectRes.default_model || detectRes.available_models?.[0] || MODELS_BY_PROVIDER[targetProvider]?.[0] || targetModel;
                 }
 
                 const res = await apiFetch("coderpad/me/llm-keys", {
@@ -724,20 +851,28 @@ export function CandidateLlmKeysPanel({
                         voice_enabled: voiceEnabled,
                     },
                 });
-                savedId = res.id;
+                savedId = typeof res?.id === "number" ? res.id : undefined;
                 toast.success("LLM key saved.");
-                setEditRow({
-                    id: savedId,
-                    provider_name: targetProvider,
-                    masked_key: "***",
-                    model_name: targetModel,
-                    entry_date: new Date().toISOString(),
-                    voice_enabled: voiceEnabled,
-                    is_default: false,
-                    validation_status: "checking",
-                    validation_message: null
-                });
                 setFormKey("");
+                if (shouldClose) {
+                    closeModal();
+                    await loadKeys();
+                } else {
+                    const updatedRows = await loadKeys();
+                    const matched =
+                        (savedId != null ? updatedRows.find((r) => r.id === savedId) : undefined) ||
+                        updatedRows.find(
+                            (r) =>
+                                normalizeProvider(r.provider_name) === targetProvider &&
+                                (r.model_name || "") === targetModel
+                        ) ||
+                        updatedRows[0];
+                    if (matched) {
+                        savedId = matched.id;
+                        setEditRow(matched);
+                    }
+                }
+                return savedId;
             }
             if (shouldClose) {
                 closeModal();
@@ -765,15 +900,50 @@ export function CandidateLlmKeysPanel({
             return;
         }
 
-        const savedId = await saveKey(false);
-        if (!savedId) return;
+        if (!editRow || k) {
+            toast.loading("Validating...", { id: "validate-toast" });
+            setAutoDetecting(true);
+            try {
+                const res = await apiFetch("coderpad/me/llm-keys/detect-and-validate", {
+                    method: "POST",
+                    body: { api_key: k },
+                });
+                const status: ValidationStatus = res?.status || "invalid";
+                const provName = res?.detected_provider ? normalizeProvider(res.detected_provider) : formProvider;
+                const available = Array.isArray(res?.available_models) && res.available_models.length > 0
+                    ? res.available_models
+                    : (MODELS_BY_PROVIDER[provName] || ["default"]);
+                if (res?.detected_provider && res.detected_provider !== "Unknown") {
+                    setFormProvider(provName);
+                    setDynamicModels(available);
+                    setFormModel(res.default_model || available[0]);
+                }
+                setDetectionResult({
+                    provider: res?.display_name || res?.detected_provider || formProvider,
+                    status,
+                    message: res?.message || "Validation completed.",
+                    models: available,
+                    defaultModel: res?.default_model || available[0],
+                });
+                if (status === "active") {
+                    toast.success(`${provName} key is active.`, { id: "validate-toast" });
+                } else {
+                    toast.error(res?.message || "Invalid or inactive API key.", { id: "validate-toast" });
+                }
+            } catch {
+                toast.error("Validation failed.", { id: "validate-toast" });
+            } finally {
+                setAutoDetecting(false);
+            }
+            return;
+        }
 
         toast.loading("Validating...", { id: "validate-toast" });
         try {
             const batch = await apiFetch("coderpad/me/llm-keys/validate-batch", {
                 method: "POST",
                 body: {
-                    keys: [{ id: savedId, provider_name: formProvider, source: "wbl" }],
+                    keys: [{ id: editRow.id, provider_name: formProvider, source: "wbl" }],
                 },
             });
             const hit = batch?.results?.[0];
@@ -868,7 +1038,7 @@ export function CandidateLlmKeysPanel({
                     </div>
 
                     <Dialog open={modalOpen} onOpenChange={(open) => !open && closeModal()}>
-                        <DialogContent className="max-w-[min(42rem,95vw)] sm:max-w-3xl gap-0 p-0 overflow-hidden min-h-[420px] flex flex-col justify-between">
+                        <DialogContent className="max-w-[min(42rem,95vw)] sm:max-w-3xl gap-0 p-0 overflow-hidden flex flex-col justify-between">
                             <div className="px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-800 shrink-0">
                                 <DialogHeader className="space-y-1 text-left">
                                     <DialogTitle className="text-base">
@@ -934,8 +1104,8 @@ export function CandidateLlmKeysPanel({
                                             Speech enabled
                                             <Mic
                                                 className={`h-3.5 w-3.5 ${formVoice === "yes"
-                                                        ? "text-emerald-600"
-                                                        : "text-gray-400"
+                                                    ? "text-emerald-600"
+                                                    : "text-gray-400"
                                                     }`}
                                             />
                                         </Label>
@@ -956,7 +1126,7 @@ export function CandidateLlmKeysPanel({
 
                                 <div className="min-w-0">
                                     <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                        API key
+                                        {editRow ? "API key (optional)" : "API key"}
                                     </Label>
                                     <Input
                                         type="password"
@@ -993,47 +1163,83 @@ export function CandidateLlmKeysPanel({
                                         className="mt-1 h-9 font-mono text-sm"
                                         autoComplete="new-password"
                                     />
-                                </div>
-
-                                {/* Reserved min-height container for Live Detection & Validation Status */}
-                                <div className="min-h-[56px] flex flex-col justify-center">
-                                    {autoDetecting && (
-                                        <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
-                                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                                            <span>Auto-detecting provider and fetching supported models…</span>
-                                        </div>
-                                    )}
-
-                                    {detectionResult && !autoDetecting && (
-                                        <div
-                                            className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
-                                                    ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
-                                                    : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
-                                                }`}
-                                        >
-                                            <div className="flex items-center gap-2 font-semibold">
-                                                {detectionResult.status === "active" ? (
-                                                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                                ) : (
-                                                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                                                )}
-                                                <span>
-                                                    {detectionResult.status === "active"
-                                                        ? `Provider Detected: ${detectionResult.provider}`
-                                                        : `Provider Detection / Validation Error`}
-                                                </span>
-                                            </div>
-                                            <p className="text-[11px] opacity-90">
-                                                {detectionResult.message}
+                                    {formProvider === "OpenRouter" && !editRow && (
+                                        <>
+                                            <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                                                No key yet? Create one at{" "}
+                                                <a
+                                                    href="https://openrouter.ai"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="text-blue-600 dark:text-blue-400 underline hover:opacity-80"
+                                                >
+                                                    openrouter.ai
+                                                </a>
+                                                , then paste it here.
                                             </p>
-                                            {detectionResult.status === "active" && (
-                                                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                                                    Found {detectionResult.models?.length || 0} supported models. Default selected: <strong>{detectionResult.defaultModel}</strong>
-                                                </p>
-                                            )}
-                                        </div>
+                                            <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3">
+                                                <div className="space-y-0.5">
+                                                    <p className="text-sm font-bold text-gray-900 dark:text-white">
+                                                        Need help creating an OpenRouter key?
+                                                    </p>
+                                                    <p className="text-xs text-gray-600 dark:text-gray-300">
+                                                        Open the step-by-step guide, create your key, and paste it above.
+                                                    </p>
+                                                </div>
+                                                <Button
+                                                    asChild
+                                                    size="sm"
+                                                    className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                                                >
+                                                    <a
+                                                        href={OPENROUTER_AGENT_GUIDE_URL}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >
+                                                        Get guide
+                                                    </a>
+                                                </Button>
+                                            </div>
+                                        </>
                                     )}
                                 </div>
+
+                                {autoDetecting && (
+                                    <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                        <span>Auto-detecting provider and fetching supported models…</span>
+                                    </div>
+                                )}
+
+                                {detectionResult && !autoDetecting && (
+                                    <div
+                                        className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
+                                            ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+                                            : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                                            }`}
+                                    >
+                                        <div className="flex items-center gap-2 font-semibold">
+                                            {detectionResult.status === "active" ? (
+                                                <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                            ) : (
+                                                <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                                            )}
+                                            <span>
+                                                {detectionResult.status === "active"
+                                                    ? `Provider Detected: ${detectionResult.provider}`
+                                                    : `Provider Detection / Validation Error`}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] opacity-90">
+                                            {detectionResult.message}
+                                        </p>
+                                        {detectionResult.status === "active" && (
+                                            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                                Found {detectionResult.models?.length || 0} supported models. Default selected: <strong>{detectionResult.defaultModel}</strong>
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             <DialogFooter className="px-6 py-3 border-t border-gray-100 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/50 flex-row justify-end gap-2 sm:space-x-2">
@@ -1074,17 +1280,17 @@ export function CandidateLlmKeysPanel({
                     </Dialog>
 
                     <div className="overflow-x-auto border border-gray-100 dark:border-gray-800 rounded-xl bg-gray-50/50 dark:bg-gray-950/20">
-                        <table className="w-full min-w-[820px] text-base">
+                        <table className="w-full text-xs">
                             <thead>
-                                <tr className="border-b border-gray-100 dark:border-gray-800 text-left text-sm font-bold text-gray-500 uppercase tracking-wide">
-                                    <th className="px-4 py-3">Provider</th>
-                                    <th className="px-4 py-3">Key</th>
-                                    <th className="px-4 py-3">Status</th>
-                                    <th className="px-4 py-3">Entry Date</th>
-                                    <th className="px-4 py-3">Speech Enabled</th>
-                                    <th className="px-4 py-3">Default</th>
-                                    <th className="px-4 py-3">Validate</th>
-                                    <th className="px-4 py-3 w-20" />
+                                <tr className="border-b border-gray-100 dark:border-gray-800 text-left text-[11px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap">
+                                    <th className="px-2.5 py-2.5">Provider</th>
+                                    <th className="px-2.5 py-2.5">Key</th>
+                                    <th className="px-2.5 py-2.5">Status</th>
+                                    <th className="px-2.5 py-2.5">Entry Date</th>
+                                    <th className="px-2.5 py-2.5">Speech</th>
+                                    <th className="px-2.5 py-2.5">Default</th>
+                                    <th className="px-2.5 py-2.5">Validate</th>
+                                    <th className="px-2 py-2.5 w-14" />
                                 </tr>
                             </thead>
                             <tbody>
@@ -1111,19 +1317,19 @@ export function CandidateLlmKeysPanel({
                                                 key={row.id}
                                                 className="border-b border-gray-50 dark:border-gray-800/80 hover:bg-gray-50/50 dark:hover:bg-gray-800/30"
                                             >
-                                                <td className="px-4 py-3 font-semibold text-gray-900 dark:text-white">
+                                                <td className="px-2.5 py-2 font-semibold text-xs text-gray-900 dark:text-white whitespace-nowrap">
                                                     {row.provider_name}
                                                 </td>
-                                                <td className="px-4 py-3 min-w-[320px]">
-                                                    <div className="flex items-start gap-2 w-full max-w-[420px]">
+                                                <td className="px-2.5 py-2 min-w-[160px] max-w-[220px]">
+                                                    <div className="flex items-center gap-1.5 w-full">
                                                         <div
                                                             onClick={() => openEditModal(row)}
-                                                            className="flex-1 min-w-0 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 p-2 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                                                            className="flex-1 min-w-0 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2 py-1 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
                                                             title="Click to edit key"
                                                         >
                                                             {showPlain ? (
                                                                 <span
-                                                                    className="block text-xs font-mono text-gray-800 dark:text-gray-200 break-all leading-relaxed whitespace-pre-wrap select-all"
+                                                                    className="block text-[11px] font-mono text-gray-800 dark:text-gray-200 truncate select-all"
                                                                     aria-label={`${row.provider_name} API key`}
                                                                 >
                                                                     {displayKey}
@@ -1133,7 +1339,7 @@ export function CandidateLlmKeysPanel({
                                                                     type="text"
                                                                     readOnly
                                                                     value="••••••••••••"
-                                                                    className="block w-full border-0 bg-transparent p-0 text-xs font-mono text-gray-700 dark:text-gray-300 outline-none focus:ring-0 cursor-pointer"
+                                                                    className="block w-full border-0 bg-transparent p-0 text-[11px] font-mono text-gray-700 dark:text-gray-300 outline-none focus:ring-0 cursor-pointer"
                                                                     autoComplete="off"
                                                                     spellCheck={false}
                                                                     aria-label={`${row.provider_name} API key`}
@@ -1142,44 +1348,44 @@ export function CandidateLlmKeysPanel({
                                                         </div>
                                                         <button
                                                             type="button"
-                                                            className="shrink-0 p-1.5 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                                                            className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                                                             title="Copy API key"
                                                             disabled={revealingId === row.id}
                                                             onClick={() => void copyKey(row)}
                                                         >
                                                             {copiedId === row.id ? (
-                                                                <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                                                                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                                                             ) : (
-                                                                <Copy className="h-4 w-4" />
+                                                                <Copy className="h-3.5 w-3.5" />
                                                             )}
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            className="shrink-0 p-1.5 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800"
+                                                            className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800"
                                                             title={showPlain ? "Hide key" : "Show key"}
                                                             disabled={revealingId === row.id}
                                                             onClick={() => void toggleReveal(row)}
                                                         >
                                                             {revealingId === row.id ? (
-                                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                                             ) : showPlain ? (
-                                                                <EyeOff className="h-4 w-4" />
+                                                                <EyeOff className="h-3.5 w-3.5" />
                                                             ) : (
-                                                                <Eye className="h-4 w-4" />
+                                                                <Eye className="h-3.5 w-3.5" />
                                                             )}
                                                         </button>
                                                     </div>
                                                 </td>
-                                                <td className="px-4 py-3">{renderStatus(row)}</td>
-                                                <td className="px-4 py-3 text-gray-500 dark:text-gray-400 text-xs whitespace-nowrap">
+                                                <td className="px-2.5 py-2 whitespace-nowrap">{renderStatus(row)}</td>
+                                                <td className="px-2.5 py-2 text-gray-500 dark:text-gray-400 text-[11px] whitespace-nowrap">
                                                     {formatEntryDate(row.entry_date)}
                                                 </td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center gap-1.5">
+                                                <td className="px-2.5 py-2 whitespace-nowrap">
+                                                    <div className="flex items-center gap-1">
                                                         <select
-                                                            className={`rounded-md border px-2 py-1 text-xs font-semibold min-w-[4.5rem] disabled:opacity-60 ${row.voice_enabled
-                                                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
-                                                                    : "border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"
+                                                            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold min-w-[3.75rem] disabled:opacity-60 ${row.voice_enabled
+                                                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+                                                                : "border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"
                                                                 }`}
                                                             value={row.voice_enabled ? "yes" : "no"}
                                                             disabled={voiceUpdatingId === row.id}
@@ -1199,60 +1405,92 @@ export function CandidateLlmKeysPanel({
                                                         ) : (
                                                             <Mic
                                                                 className={`h-3.5 w-3.5 shrink-0 ${row.voice_enabled
-                                                                        ? "text-emerald-600 dark:text-emerald-400"
-                                                                        : "text-gray-300 dark:text-gray-600"
+                                                                    ? "text-emerald-600 dark:text-emerald-400"
+                                                                    : "text-gray-300 dark:text-gray-600"
                                                                     }`}
                                                                 aria-hidden
                                                             />
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td className="px-4 py-3">
-                                                    <span
-                                                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${row.is_default && row.validation_status === "active"
-                                                                ? "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
-                                                                : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400 border border-gray-200 dark:border-gray-700"
-                                                            }`}
-                                                    >
-                                                        {row.is_default && row.validation_status === "active" ? "Yes" : "No"}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-7 px-2.5 text-xs font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
-                                                        disabled={validatingId === row.id}
-                                                        onClick={() => void validateRow(row)}
-                                                    >
-                                                        {validatingId === row.id ? (
-                                                            <span className="inline-flex items-center gap-1">
+                                                <td className="px-2.5 py-2 whitespace-nowrap">
+                                                    {row.is_default ? (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                                            Yes
+                                                        </span>
+                                                    ) : (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                            disabled={defaultUpdatingId === row.id}
+                                                            onClick={() => void updateIsDefault(row, true)}
+                                                        >
+                                                            {defaultUpdatingId === row.id ? (
                                                                 <Loader2 className="h-3 w-3 animate-spin" />
-                                                                Validating…
-                                                            </span>
-                                                        ) : (
-                                                            "Validate"
-                                                        )}
-                                                    </Button>
+                                                            ) : (
+                                                                "Set default"
+                                                            )}
+                                                        </Button>
+                                                    )}
                                                 </td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center justify-end gap-1">
+                                                <td className="px-2.5 py-2 whitespace-nowrap">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                            disabled={validatingId === row.id || testingId === row.id}
+                                                            onClick={() => void validateRow(row)}
+                                                        >
+                                                            {validatingId === row.id ? (
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    Validating…
+                                                                </span>
+                                                            ) : (
+                                                                "Validate"
+                                                            )}
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                            disabled={testingId === row.id || validatingId === row.id}
+                                                            title="Run a live prompt test against enabled model(s)"
+                                                            onClick={() => void testRow(row)}
+                                                        >
+                                                            {testingId === row.id ? (
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    Testing…
+                                                                </span>
+                                                            ) : (
+                                                                "Test"
+                                                            )}
+                                                        </Button>
+                                                    </div>
+                                                </td>
+                                                <td className="px-2 py-2 whitespace-nowrap">
+                                                    <div className="flex items-center justify-end gap-0.5">
                                                         <button
                                                             type="button"
-                                                            className="p-1.5 rounded-md text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                            className="p-1 rounded-md text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
                                                             title="Edit key"
                                                             onClick={() => openEditModal(row)}
                                                         >
-                                                            <Pencil className="h-4 w-4" />
+                                                            <Pencil className="h-3.5 w-3.5" />
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            className="p-1.5 rounded-md text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
+                                                            className="p-1 rounded-md text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
                                                             title="Delete key"
                                                             onClick={() => void deleteRow(row)}
                                                         >
-                                                            <Trash2 className="h-4 w-4" />
+                                                            <Trash2 className="h-3.5 w-3.5" />
                                                         </button>
                                                     </div>
                                                 </td>
@@ -1263,6 +1501,11 @@ export function CandidateLlmKeysPanel({
                             </tbody>
                         </table>
                     </div>
+                    {rows.length > 0 && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                            The default key decides which models AI PrepTool uses for question generation and evaluation.
+                        </p>
+                    )}
                     {children}
                 </div>
             </div>
@@ -1305,6 +1548,96 @@ export function CandidateLlmKeysPanel({
                         >
                             <Plus className="w-4 h-4 mr-1" />
                             Add Key
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Live Prompt Test Results Modal */}
+            <Dialog open={testResult !== null} onOpenChange={(open) => { if (!open) setTestResult(null); }}>
+                <DialogContent className="max-w-lg p-6 rounded-2xl space-y-4">
+                    <DialogHeader className="text-left space-y-1">
+                        <DialogTitle className="text-base font-bold flex items-center gap-2">
+                            {testResult?.overall_success ? (
+                                <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                            ) : (
+                                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                            )}
+                            {testResult?.provider_name} Live Prompt Test
+                        </DialogTitle>
+                        <DialogDescription className="text-xs text-gray-500 dark:text-gray-400">
+                            {testResult?.overall_success
+                                ? testResult.message
+                                : "Live prompt test failed. See details below."}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-2.5 max-h-72 overflow-y-auto">
+                        {testResult?.results.map((item) => (
+                            <div
+                                key={item.model}
+                                className={`p-3 rounded-xl border text-xs space-y-1.5 ${item.success
+                                    ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30"
+                                    : "border-rose-200 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30"
+                                    }`}
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono font-semibold text-gray-900 dark:text-gray-100 break-all">
+                                        {item.model}
+                                    </span>
+                                    <span
+                                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${item.success
+                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
+                                            : "bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300"
+                                            }`}
+                                    >
+                                        {item.success ? "PASSED" : "FAILED"}
+                                    </span>
+                                </div>
+                                {!item.success && (
+                                    <p className="text-[11px] text-rose-700 dark:text-rose-300 break-words">
+                                        {formatFriendlyLlmError(item.error)}
+                                    </p>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+
+                    {(() => {
+                        const credits =
+                            testResult?.account_credits && typeof testResult.account_credits === "object"
+                                ? (testResult.account_credits as Record<string, unknown>)
+                                : null;
+                        const limitRemaining = credits?.limit_remaining ?? null;
+                        const isFreeTier = credits?.is_free_tier === true;
+                        const hasQuotaBox =
+                            testResult?.requests_remaining != null ||
+                            limitRemaining != null ||
+                            isFreeTier;
+                        if (!hasQuotaBox) return null;
+                        return (
+                            <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-800 text-[11px] text-gray-600 dark:text-gray-300 flex flex-wrap gap-3">
+                                {testResult?.requests_remaining != null && (
+                                    <span>Requests remaining: {testResult.requests_remaining}</span>
+                                )}
+                                {limitRemaining != null && (
+                                    <span>Credits remaining: ${String(limitRemaining)}</span>
+                                )}
+                                {isFreeTier && (
+                                    <span>Plan: OpenRouter Free Tier</span>
+                                )}
+                            </div>
+                        );
+                    })()}
+
+                    <DialogFooter className="flex items-center justify-end pt-1">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setTestResult(null)}
+                        >
+                            Close
                         </Button>
                     </DialogFooter>
                 </DialogContent>
