@@ -1410,7 +1410,10 @@ export default function CandidateDashboard({ defaultTab = 'overview', basePath =
             if (defaultKey) {
                 // Validation status is now returned directly from the DB via GET /coderpad/me/llm-keys
                 // (V124 migration: status column on candidate_llm_api_keys)
-                if (defaultKey.validation_status === "active") {
+                const isOllamaDefault =
+                    (defaultKey.provider_name || "").toLowerCase().includes("ollama") &&
+                    Boolean((defaultKey.host_url || "").trim());
+                if (defaultKey.validation_status === "active" || isOllamaDefault) {
                     hasValidDefaultKey = true;
                 }
             }
