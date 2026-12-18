@@ -66,6 +66,7 @@ type LlmKeyRow = {
     id: number;
     provider_name: string;
     masked_key: string;
+    host_url?: string | null;
     model_name: string | null;
     mode?: "free" | "paid";
     cost?: "free" | "paid";
@@ -178,6 +179,8 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     vLLM: ["Any HuggingFace compatible model"]
 };
 
+const DEFAULT_OLLAMA_HOST_URL = "http://localhost:11434";
+
 const OPENROUTER_AGENT_GUIDE_URL =
     process.env.NEXT_PUBLIC_OPENROUTER_AGENT_GUIDE_URL ||
     "https://docs.google.com/document/d/1UNF6dNdKvv08JTizwores_nQqnuEaiZGWoOVosw1pTA/edit?usp=sharing";
@@ -195,6 +198,7 @@ function normalizeProvider(name: string): ProviderId {
     if (k.includes("claude") || k.includes("anthropic")) return "Claude";
     if (k.includes("vertex")) return "VertexAI";
     if (k.includes("gemini") || k.includes("google")) return "Gemini";
+    if (k.includes("ollama")) return "Ollama";
     if (k.includes("mistral")) return "Mistral";
     if (k.includes("llama") || k.includes("meta")) return "Llama";
     if (k.includes("grok") || k.includes("xai")) return "Grok";
@@ -215,10 +219,20 @@ function normalizeProvider(name: string): ProviderId {
     if (k.includes("qwen") || k.includes("alibaba")) return "Qwen";
     if (k.includes("moonshot") || k.includes("kimi")) return "Moonshot";
     if (k.includes("yi") || k.includes("01.ai")) return "ZeroOneAI";
-    if (k.includes("ollama")) return "Ollama";
     if (k.includes("lm studio") || k.includes("lmstudio")) return "LMStudio";
     if (k.includes("vllm")) return "vLLM";
     return "OpenAI";
+}
+
+function isOllamaProviderName(name?: string | null): boolean {
+    return normalizeProvider(name || "") === "Ollama";
+}
+
+function isRowUsable(row: LlmKeyRow): boolean {
+    if (isOllamaProviderName(row.provider_name)) {
+        return Boolean((row.host_url || "").trim());
+    }
+    return row.validation_status === "active";
 }
 
 function formatEntryDate(value: string | null | undefined): string {
@@ -260,6 +274,7 @@ export function CandidateLlmKeysPanel({
     const [editRow, setEditRow] = useState<LlmKeyRow | null>(null);
     const [formProvider, setFormProvider] = useState<ProviderId>("OpenAI");
     const [formKey, setFormKey] = useState("");
+    const [formHostUrl, setFormHostUrl] = useState(DEFAULT_OLLAMA_HOST_URL);
     const [formModel, setFormModel] = useState(MODELS_BY_PROVIDER.OpenAI[0]);
     const [formVoice, setFormVoice] = useState<"yes" | "no">("no");
     const [formSaving, setFormSaving] = useState(false);
@@ -280,31 +295,32 @@ export function CandidateLlmKeysPanel({
         // Find current default key
         const currentDefault = currentRows.find((r) => r.is_default);
 
-        // 1. If current default key is active, keep it as default!
-        if (currentDefault && currentDefault.validation_status === "active") {
+        // 1. If current default key is usable (active API key or configured Ollama Host URL), keep it as default!
+        if (currentDefault && isRowUsable(currentDefault)) {
             return currentRows.map((r) => ({
                 ...r,
                 is_default: r.id === currentDefault.id,
             }));
         }
 
-        // 2. Current default is missing or NOT active (invalid / credits exhausted) -> find first active key
-        const firstActive = currentRows.find((r) => r.validation_status === "active");
+        // 2. Current default is missing or NOT usable -> find first usable row
+        const firstUsable = currentRows.find(isRowUsable);
 
-        if (firstActive) {
-            void apiFetch(`coderpad/me/llm-keys/${firstActive.id}/is-default`, {
+        if (firstUsable) {
+            void apiFetch(`coderpad/me/llm-keys/${firstUsable.id}/is-default`, {
                 method: "PATCH",
                 body: { is_default: true },
             }).catch(() => { });
             return currentRows.map((r) => ({
                 ...r,
-                is_default: r.id === firstActive.id,
+                is_default: r.id === firstUsable.id,
             }));
         }
 
-        // 3. No active key exists (all keys invalid or credits exhausted)
-        const allEvaluated = currentRows.every((r) => r.validation_status !== "checking");
-        if (allEvaluated && currentRows.length > 0) {
+        // 3. No usable key exists (all API keys invalid or credits exhausted)
+        const apiKeyRows = currentRows.filter((r) => !isOllamaProviderName(r.provider_name));
+        const allEvaluated = apiKeyRows.every((r) => r.validation_status !== "checking");
+        if (allEvaluated && apiKeyRows.length > 0) {
             setAllExhaustedModalOpen(true);
         }
 
@@ -340,19 +356,25 @@ export function CandidateLlmKeysPanel({
     );
 
     const validateAllKeys = useCallback(async (keysToValidate: LlmKeyRow[]) => {
-        if (keysToValidate.length === 0) return;
+        const validatable = keysToValidate.filter((k) => !isOllamaProviderName(k.provider_name));
+        if (validatable.length === 0) return;
+        const validatableIds = new Set(validatable.map((k) => k.id));
         setRows((prev) =>
-            prev.map((r) => ({
-                ...r,
-                validation_status: "checking",
-                validation_message: "Auto-validating…",
-            }))
+            prev.map((r) =>
+                validatableIds.has(r.id)
+                    ? {
+                        ...r,
+                        validation_status: "checking",
+                        validation_message: "Auto-validating…",
+                    }
+                    : r
+            )
         );
         try {
             const batch = await apiFetch("coderpad/me/llm-keys/validate-batch", {
                 method: "POST",
                 body: {
-                    keys: keysToValidate.map((k) => ({
+                    keys: validatable.map((k) => ({
                         id: k.id,
                         provider_name: k.provider_name,
                         source: "wbl",
@@ -400,6 +422,7 @@ export function CandidateLlmKeysPanel({
                     provider_name: string;
                     masked_key: string;
                     api_key?: string | null;
+                    host_url?: string | null;
                     model_name?: string | null;
                     mode?: "free" | "paid";
                     cost?: "free" | "paid";
@@ -418,6 +441,7 @@ export function CandidateLlmKeysPanel({
                         id: k.id,
                         provider_name: k.provider_name,
                         masked_key: k.masked_key,
+                        host_url: k.host_url ?? null,
                         model_name: k.model_name ?? null,
                         mode: k.mode,
                         cost: k.cost,
@@ -436,8 +460,9 @@ export function CandidateLlmKeysPanel({
                 void validateAllKeys(list);
                 try {
                     const revealedKeys: Record<number, string> = {};
+                    const apiKeyRows = list.filter((row) => !isOllamaProviderName(row.provider_name));
                     await Promise.all(
-                        list.map(async (row) => {
+                        apiKeyRows.map(async (row) => {
                             try {
                                 const rev = await apiFetch(`coderpad/me/llm-keys/${row.id}/reveal`);
                                 const k = typeof rev?.api_key === "string" ? rev.api_key.trim() : "";
@@ -487,14 +512,15 @@ export function CandidateLlmKeysPanel({
     }, [loadKeys]);
 
     useEffect(() => {
-        const hasActiveKey = rows.some((r) => r.validation_status === "active");
-        onValidationChange?.(hasActiveKey);
+        const hasUsableLlm = rows.some(isRowUsable);
+        onValidationChange?.(hasUsableLlm);
     }, [rows, onValidationChange]);
 
     const closeModal = () => {
         setModalOpen(false);
         setEditRow(null);
         setFormKey("");
+        setFormHostUrl(DEFAULT_OLLAMA_HOST_URL);
         setDetectionResult(null);
         setDynamicModels([]);
     };
@@ -504,6 +530,7 @@ export function CandidateLlmKeysPanel({
         setFormProvider("OpenAI");
         setFormModel(MODELS_BY_PROVIDER.OpenAI[0]);
         setFormKey("");
+        setFormHostUrl(DEFAULT_OLLAMA_HOST_URL);
         setFormVoice("no");
         setDetectionResult(null);
         setDynamicModels([]);
@@ -520,6 +547,7 @@ export function CandidateLlmKeysPanel({
                 : MODELS_BY_PROVIDER[provider][0]
         );
         setFormKey("");
+        setFormHostUrl(provider === "Ollama" ? (row.host_url || DEFAULT_OLLAMA_HOST_URL) : DEFAULT_OLLAMA_HOST_URL);
         setFormVoice(row.voice_enabled ? "yes" : "no");
         setDetectionResult(null);
         setDynamicModels([]);
@@ -531,6 +559,11 @@ export function CandidateLlmKeysPanel({
         setDynamicModels([]);
         const models = MODELS_BY_PROVIDER[provider] || ["default"];
         setFormModel(models[0]);
+        if (provider === "Ollama") {
+            setDetectionResult(null);
+            setAutoDetecting(false);
+            setFormHostUrl((prev) => prev || DEFAULT_OLLAMA_HOST_URL);
+        }
     }, []);
 
     const runKeyDetection = useCallback(async (keyVal: string, preserveModel?: string) => {
@@ -757,10 +790,13 @@ export function CandidateLlmKeysPanel({
     };
 
     const deleteRow = async (row: LlmKeyRow) => {
-        if (!confirm(`Delete ${row.provider_name} key?`)) return;
+        const itemLabel = isOllamaProviderName(row.provider_name)
+            ? `${row.provider_name} configuration`
+            : `${row.provider_name} key`;
+        if (!confirm(`Delete ${itemLabel}?`)) return;
         try {
             await apiFetch(`coderpad/me/llm-keys/${row.id}`, { method: "DELETE" });
-            toast.success("Key deleted.");
+            toast.success(isOllamaProviderName(row.provider_name) ? "Ollama configuration deleted." : "Key deleted.");
             await loadKeys();
         } catch (err: unknown) {
             let msg = "Could not delete key.";
@@ -775,8 +811,67 @@ export function CandidateLlmKeysPanel({
     };
 
     const saveKey = async (shouldClose = true) => {
-        const k = formKey.trim();
         const voiceEnabled = formVoice === "yes";
+
+        if (formProvider === "Ollama") {
+            const hostUrl = formHostUrl.trim();
+            if (!hostUrl) {
+                toast.error("Enter your Ollama Host URL.");
+                return;
+            }
+            if (!(hostUrl.startsWith("http://") || hostUrl.startsWith("https://"))) {
+                toast.error("Host URL must start with http:// or https://");
+                return;
+            }
+
+            setFormSaving(true);
+            try {
+                let savedId = editRow?.id;
+                if (editRow && editRow.id != null) {
+                    await apiFetch(`coderpad/me/llm-keys/${editRow.id}`, {
+                        method: "PUT",
+                        body: {
+                            provider_name: "Ollama",
+                            host_url: hostUrl,
+                            model_name: formModel,
+                            voice_enabled: voiceEnabled,
+                        },
+                    });
+                    toast.success("Ollama configuration updated.");
+                } else {
+                    const res = await apiFetch("coderpad/me/llm-keys", {
+                        method: "POST",
+                        body: {
+                            provider_name: "Ollama",
+                            host_url: hostUrl,
+                            model_name: formModel,
+                            voice_enabled: voiceEnabled,
+                        },
+                    });
+                    savedId = typeof res?.id === "number" ? res.id : undefined;
+                    toast.success("Ollama configuration saved.");
+                }
+                if (shouldClose) {
+                    closeModal();
+                }
+                await loadKeys();
+                return savedId;
+            } catch (err: unknown) {
+                let msg = "Could not save Ollama configuration.";
+                try {
+                    const e = err as { body?: { detail?: string } };
+                    if (typeof e?.body?.detail === "string") msg = e.body.detail;
+                } catch {
+                    /* default */
+                }
+                toast.error(msg);
+                return;
+            } finally {
+                setFormSaving(false);
+            }
+        }
+
+        const k = formKey.trim();
 
         if (!editRow && !k) {
             toast.error("Enter your API key.");
@@ -833,7 +928,7 @@ export function CandidateLlmKeysPanel({
                 });
                 toast.success("LLM key updated.");
             } else {
-                let targetProvider = formProvider;
+                let targetProvider: ProviderId = formProvider;
                 let targetModel = formModel;
 
                 // Use validated provider/model when auto-detected
@@ -894,6 +989,10 @@ export function CandidateLlmKeysPanel({
     };
 
     const validateFormKey = async () => {
+        if (formProvider === "Ollama") {
+            return;
+        }
+
         const k = formKey.trim();
         if (!editRow && !k) {
             toast.error("Enter your API key to validate.");
@@ -964,6 +1063,16 @@ export function CandidateLlmKeysPanel({
     };
 
     const renderStatus = (row: LlmKeyRow) => {
+        if (isOllamaProviderName(row.provider_name)) {
+            return (
+                <span
+                    className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    title={row.validation_message || "Ollama (Local) — live validation skipped"}
+                >
+                    Local
+                </span>
+            );
+        }
         const status = validatingId === row.id ? "checking" : row.validation_status;
         if (status === "checking") {
             return (
@@ -1005,6 +1114,8 @@ export function CandidateLlmKeysPanel({
             </span>
         );
     };
+
+    const isOllamaProvider = formProvider === "Ollama";
 
     return (
         <div className="flex-1 overflow-y-auto p-4 lg:p-6">
@@ -1124,94 +1235,117 @@ export function CandidateLlmKeysPanel({
                                     </div>
                                 </div>
 
-                                <div className="min-w-0">
-                                    <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                        {editRow ? "API key (optional)" : "API key"}
-                                    </Label>
-                                    <Input
-                                        type="password"
-                                        value={formKey}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setFormKey(val);
+                                {isOllamaProvider ? (
+                                    <div className="min-w-0">
+                                        <Label
+                                            htmlFor="ollama-host-url"
+                                            className="text-[11px] font-bold text-gray-500 uppercase tracking-wide"
+                                        >
+                                            Host URL
+                                        </Label>
+                                        <Input
+                                            id="ollama-host-url"
+                                            type="url"
+                                            value={formHostUrl}
+                                            onChange={(e) => setFormHostUrl(e.target.value)}
+                                            placeholder={`Enter Host URL (e.g. ${DEFAULT_OLLAMA_HOST_URL})`}
+                                            className="mt-1 h-9 font-mono text-sm"
+                                            autoComplete="off"
+                                        />
+                                        <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                                            Suggested value: <span className="font-mono">{DEFAULT_OLLAMA_HOST_URL}</span>
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="min-w-0">
+                                        <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
+                                            {editRow ? "API key (optional)" : "API key"}
+                                        </Label>
+                                        <Input
+                                            type="password"
+                                            value={formKey}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                setFormKey(val);
 
-                                            const trimmed = val.trim();
-                                            if (trimmed.startsWith("sk-ant-")) {
-                                                onProviderChange("Claude");
-                                            } else if (trimmed.startsWith("AIza") || trimmed.startsWith("AQ.") || trimmed.startsWith("AQ")) {
-                                                onProviderChange("Gemini");
-                                            } else if (trimmed.startsWith("gsk_")) {
-                                                onProviderChange("Groq");
-                                            } else if (trimmed.startsWith("xai-")) {
-                                                onProviderChange("Grok");
-                                            } else if (trimmed.startsWith("sk-or-")) {
-                                                onProviderChange("OpenRouter");
-                                            } else if (trimmed.startsWith("pplx-")) {
-                                                onProviderChange("Perplexity");
-                                            } else if (trimmed.startsWith("sk-proj-") || trimmed.startsWith("sk-admin-")) {
-                                                onProviderChange("OpenAI");
-                                            } else if (trimmed.startsWith("deepseek-") || trimmed.startsWith("ds-")) {
-                                                onProviderChange("DeepSeek");
+                                                const trimmed = val.trim();
+                                                if (trimmed.startsWith("sk-ant-")) {
+                                                    onProviderChange("Claude");
+                                                } else if (trimmed.startsWith("AIza") || trimmed.startsWith("AQ.") || trimmed.startsWith("AQ")) {
+                                                    onProviderChange("Gemini");
+                                                } else if (trimmed.startsWith("gsk_")) {
+                                                    onProviderChange("Groq");
+                                                } else if (trimmed.startsWith("xai-")) {
+                                                    onProviderChange("Grok");
+                                                } else if (trimmed.startsWith("sk-or-")) {
+                                                    onProviderChange("OpenRouter");
+                                                } else if (trimmed.startsWith("pplx-")) {
+                                                    onProviderChange("Perplexity");
+                                                } else if (trimmed.startsWith("sk-proj-") || trimmed.startsWith("sk-admin-")) {
+                                                    onProviderChange("OpenAI");
+                                                } else if (trimmed.startsWith("deepseek-") || trimmed.startsWith("ds-")) {
+                                                    onProviderChange("DeepSeek");
+                                                }
+                                                void runKeyDetection(val);
+                                            }}
+                                            placeholder={
+                                                editRow
+                                                    ? "Leave blank to keep current key"
+                                                    : "Paste API key (Provider & Models auto-detected)"
                                             }
-                                            void runKeyDetection(val);
-                                        }}
-                                        placeholder={
-                                            editRow
-                                                ? "Leave blank to keep current key"
-                                                : "Paste API key (Provider & Models auto-detected)"
-                                        }
-                                        className="mt-1 h-9 font-mono text-sm"
-                                        autoComplete="new-password"
-                                    />
-                                    {formProvider === "OpenRouter" && !editRow && (
-                                        <>
-                                            <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                                                No key yet? Create one at{" "}
-                                                <a
-                                                    href="https://openrouter.ai"
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="text-blue-600 dark:text-blue-400 underline hover:opacity-80"
-                                                >
-                                                    openrouter.ai
-                                                </a>
-                                                , then paste it here.
-                                            </p>
-                                            <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3">
-                                                <div className="space-y-0.5">
-                                                    <p className="text-sm font-bold text-gray-900 dark:text-white">
-                                                        Need help creating an OpenRouter key?
-                                                    </p>
-                                                    <p className="text-xs text-gray-600 dark:text-gray-300">
-                                                        Open the step-by-step guide, create your key, and paste it above.
-                                                    </p>
-                                                </div>
-                                                <Button
-                                                    asChild
-                                                    size="sm"
-                                                    className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-                                                >
+                                            className="mt-1 h-9 font-mono text-sm"
+                                            autoComplete="new-password"
+                                        />
+                                        {formProvider === "OpenRouter" && !editRow && (
+                                            <>
+                                                <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                                                    No key yet? Create one at{" "}
                                                     <a
-                                                        href={OPENROUTER_AGENT_GUIDE_URL}
+                                                        href="https://openrouter.ai"
                                                         target="_blank"
                                                         rel="noopener noreferrer"
+                                                        className="text-blue-600 dark:text-blue-400 underline hover:opacity-80"
                                                     >
-                                                        Get guide
+                                                        openrouter.ai
                                                     </a>
-                                                </Button>
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
+                                                    , then paste it here.
+                                                </p>
+                                                <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3">
+                                                    <div className="space-y-0.5">
+                                                        <p className="text-sm font-bold text-gray-900 dark:text-white">
+                                                            Need help creating an OpenRouter key?
+                                                        </p>
+                                                        <p className="text-xs text-gray-600 dark:text-gray-300">
+                                                            Open the step-by-step guide, create your key, and paste it above.
+                                                        </p>
+                                                    </div>
+                                                    <Button
+                                                        asChild
+                                                        size="sm"
+                                                        className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                                                    >
+                                                        <a
+                                                            href={OPENROUTER_AGENT_GUIDE_URL}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                        >
+                                                            Get guide
+                                                        </a>
+                                                    </Button>
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
 
-                                {autoDetecting && (
+                                {!isOllamaProvider && autoDetecting && (
                                     <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
                                         <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
                                         <span>Auto-detecting provider and fetching supported models…</span>
                                     </div>
                                 )}
 
-                                {detectionResult && !autoDetecting && (
+                                {!isOllamaProvider && detectionResult && !autoDetecting && (
                                     <div
                                         className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
                                             ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
@@ -1252,20 +1386,25 @@ export function CandidateLlmKeysPanel({
                                 >
                                     Cancel
                                 </Button>
+                                {!isOllamaProvider && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="min-w-[7rem]"
+                                        disabled={formSaving || (!editRow && !formKey.trim())}
+                                        onClick={() => void validateFormKey()}
+                                    >
+                                        Validate
+                                    </Button>
+                                )}
                                 <Button
                                     type="button"
-                                    variant="outline"
                                     size="sm"
-                                    className="min-w-[7rem]"
-                                    disabled={formSaving || (!editRow && !formKey.trim())}
-                                    onClick={() => void validateFormKey()}
-                                >
-                                    Validate
-                                </Button>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={formSaving || (!editRow && !formKey.trim())}
+                                    disabled={
+                                        formSaving ||
+                                        (isOllamaProvider ? !formHostUrl.trim() : (!editRow && !formKey.trim()))
+                                    }
                                     onClick={() => void saveKey()}
                                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold min-w-[7rem]"
                                 >
@@ -1284,7 +1423,7 @@ export function CandidateLlmKeysPanel({
                             <thead>
                                 <tr className="border-b border-gray-100 dark:border-gray-800 text-left text-[11px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap">
                                     <th className="px-2.5 py-2.5">Provider</th>
-                                    <th className="px-2.5 py-2.5">Key</th>
+                                    <th className="px-2.5 py-2.5">Key / Host URL</th>
                                     <th className="px-2.5 py-2.5">Status</th>
                                     <th className="px-2.5 py-2.5">Entry Date</th>
                                     <th className="px-2.5 py-2.5">Speech</th>
@@ -1309,6 +1448,7 @@ export function CandidateLlmKeysPanel({
                                     </tr>
                                 ) : (
                                     rows.map((row) => {
+                                        const isOllamaRow = isOllamaProviderName(row.provider_name);
                                         const plain = revealed[row.id];
                                         const showPlain = Boolean(plain);
                                         const displayKey = plain || row.masked_key;
@@ -1321,60 +1461,75 @@ export function CandidateLlmKeysPanel({
                                                     {row.provider_name}
                                                 </td>
                                                 <td className="px-2.5 py-2 min-w-[160px] max-w-[220px]">
-                                                    <div className="flex items-center gap-1.5 w-full">
+                                                    {isOllamaRow ? (
                                                         <div
                                                             onClick={() => openEditModal(row)}
-                                                            className="flex-1 min-w-0 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2 py-1 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                                                            title="Click to edit key"
+                                                            className="w-full rounded-md border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2 py-1 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                                                            title="Click to edit Host URL"
                                                         >
-                                                            {showPlain ? (
-                                                                <span
-                                                                    className="block text-[11px] font-mono text-gray-800 dark:text-gray-200 truncate select-all"
-                                                                    aria-label={`${row.provider_name} API key`}
-                                                                >
-                                                                    {displayKey}
-                                                                </span>
-                                                            ) : (
-                                                                <input
-                                                                    type="text"
-                                                                    readOnly
-                                                                    value="••••••••••••"
-                                                                    className="block w-full border-0 bg-transparent p-0 text-[11px] font-mono text-gray-700 dark:text-gray-300 outline-none focus:ring-0 cursor-pointer"
-                                                                    autoComplete="off"
-                                                                    spellCheck={false}
-                                                                    aria-label={`${row.provider_name} API key`}
-                                                                />
-                                                            )}
+                                                            <span
+                                                                className="block text-[11px] font-mono text-gray-800 dark:text-gray-200 truncate"
+                                                                aria-label={`${row.provider_name} Host URL`}
+                                                            >
+                                                                {row.host_url || "—"}
+                                                            </span>
                                                         </div>
-                                                        <button
-                                                            type="button"
-                                                            className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-                                                            title="Copy API key"
-                                                            disabled={revealingId === row.id}
-                                                            onClick={() => void copyKey(row)}
-                                                        >
-                                                            {copiedId === row.id ? (
-                                                                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                                                            ) : (
-                                                                <Copy className="h-3.5 w-3.5" />
-                                                            )}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800"
-                                                            title={showPlain ? "Hide key" : "Show key"}
-                                                            disabled={revealingId === row.id}
-                                                            onClick={() => void toggleReveal(row)}
-                                                        >
-                                                            {revealingId === row.id ? (
-                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                            ) : showPlain ? (
-                                                                <EyeOff className="h-3.5 w-3.5" />
-                                                            ) : (
-                                                                <Eye className="h-3.5 w-3.5" />
-                                                            )}
-                                                        </button>
-                                                    </div>
+                                                    ) : (
+                                                        <div className="flex items-center gap-1.5 w-full">
+                                                            <div
+                                                                onClick={() => openEditModal(row)}
+                                                                className="flex-1 min-w-0 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2 py-1 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                                                                title="Click to edit key"
+                                                            >
+                                                                {showPlain ? (
+                                                                    <span
+                                                                        className="block text-[11px] font-mono text-gray-800 dark:text-gray-200 truncate select-all"
+                                                                        aria-label={`${row.provider_name} API key`}
+                                                                    >
+                                                                        {displayKey}
+                                                                    </span>
+                                                                ) : (
+                                                                    <input
+                                                                        type="text"
+                                                                        readOnly
+                                                                        value="••••••••••••"
+                                                                        className="block w-full border-0 bg-transparent p-0 text-[11px] font-mono text-gray-700 dark:text-gray-300 outline-none focus:ring-0 cursor-pointer"
+                                                                        autoComplete="off"
+                                                                        spellCheck={false}
+                                                                        aria-label={`${row.provider_name} API key`}
+                                                                    />
+                                                                )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+                                                                title="Copy API key"
+                                                                disabled={revealingId === row.id}
+                                                                onClick={() => void copyKey(row)}
+                                                            >
+                                                                {copiedId === row.id ? (
+                                                                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                                                ) : (
+                                                                    <Copy className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="shrink-0 p-1 rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800"
+                                                                title={showPlain ? "Hide key" : "Show key"}
+                                                                disabled={revealingId === row.id}
+                                                                onClick={() => void toggleReveal(row)}
+                                                            >
+                                                                {revealingId === row.id ? (
+                                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                ) : showPlain ? (
+                                                                    <EyeOff className="h-3.5 w-3.5" />
+                                                                ) : (
+                                                                    <Eye className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </button>
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td className="px-2.5 py-2 whitespace-nowrap">{renderStatus(row)}</td>
                                                 <td className="px-2.5 py-2 text-gray-500 dark:text-gray-400 text-[11px] whitespace-nowrap">
@@ -1436,43 +1591,49 @@ export function CandidateLlmKeysPanel({
                                                     )}
                                                 </td>
                                                 <td className="px-2.5 py-2 whitespace-nowrap">
-                                                    <div className="flex items-center gap-1.5">
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size="sm"
-                                                            className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
-                                                            disabled={validatingId === row.id || testingId === row.id}
-                                                            onClick={() => void validateRow(row)}
-                                                        >
-                                                            {validatingId === row.id ? (
-                                                                <span className="inline-flex items-center gap-1">
-                                                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                                                    Validating…
-                                                                </span>
-                                                            ) : (
-                                                                "Validate"
-                                                            )}
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size="sm"
-                                                            className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
-                                                            disabled={testingId === row.id || validatingId === row.id}
-                                                            title="Run a live prompt test against enabled model(s)"
-                                                            onClick={() => void testRow(row)}
-                                                        >
-                                                            {testingId === row.id ? (
-                                                                <span className="inline-flex items-center gap-1">
-                                                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                                                    Testing…
-                                                                </span>
-                                                            ) : (
-                                                                "Test"
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    {isOllamaRow ? (
+                                                        <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                                                            Skipped (Local)
+                                                        </span>
+                                                    ) : (
+                                                        <div className="flex items-center gap-1.5">
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                                disabled={validatingId === row.id || testingId === row.id}
+                                                                onClick={() => void validateRow(row)}
+                                                            >
+                                                                {validatingId === row.id ? (
+                                                                    <span className="inline-flex items-center gap-1">
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                        Validating…
+                                                                    </span>
+                                                                ) : (
+                                                                    "Validate"
+                                                                )}
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-6 px-2 text-[11px] font-semibold text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                                                disabled={testingId === row.id || validatingId === row.id}
+                                                                title="Run a live prompt test against enabled model(s)"
+                                                                onClick={() => void testRow(row)}
+                                                            >
+                                                                {testingId === row.id ? (
+                                                                    <span className="inline-flex items-center gap-1">
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                        Testing…
+                                                                    </span>
+                                                                ) : (
+                                                                    "Test"
+                                                                )}
+                                                            </Button>
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td className="px-2 py-2 whitespace-nowrap">
                                                     <div className="flex items-center justify-end gap-0.5">
