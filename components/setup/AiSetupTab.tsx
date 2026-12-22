@@ -51,7 +51,7 @@ export default function AiSetupTab({ candidateId, onFinishSetup }: { candidateId
                 <button 
                   onClick={() => {
                     if (!isValidLlm) {
-                      toast.error("Please have at least one valid API key");
+                      toast.error("Validate a cloud API key or your local Ollama model first.");
                       return;
                     }
                     if (!finishing) finishSetup();

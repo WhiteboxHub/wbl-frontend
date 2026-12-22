@@ -36,6 +36,8 @@ import {
     SelectValue,
 } from "@/components/admin_ui/select";
 import { apiFetch } from "@/lib/api";
+import { OLLAMA_URL, discoverOllamaModels, localOllamaChat } from "@/lib/ollama-local";
+import { probeBrowserBridge } from "@/lib/ollama-browser-probe";
 
 type ValidationStatus = "active" | "inactive" | "invalid" | "checking";
 
@@ -173,7 +175,7 @@ const MODELS_BY_PROVIDER: Record<ProviderId, string[]> = {
     Qwen: ["Qwen 3", "Qwen 2.5", "Qwen Coder", "Qwen VL"],
     Moonshot: ["Kimi K2", "Kimi Chat"],
     ZeroOneAI: ["Yi Large", "Yi Vision", "Yi Coder"],
-    Ollama: ["llama3", "llama3.1", "llama3.2", "mistral", "deepseek-r1", "phi4", "qwen3", "gemma3"],
+    Ollama: [],
     LMStudio: ["Any GGUF Model", "Llama", "Qwen", "Mistral", "Gemma", "Phi", "DeepSeek"],
     vLLM: ["Any HuggingFace compatible model"]
 };
@@ -273,6 +275,37 @@ export function CandidateLlmKeysPanel({
     } | null>(null);
     const [dynamicModels, setDynamicModels] = useState<string[]>([]);
     const [allExhaustedModalOpen, setAllExhaustedModalOpen] = useState(false);
+    const [localPreference, setLocalPreference] = useState<string | null>(null);
+    const [localStatus, setLocalStatus] = useState<"checking" | "connected" | "offline">("checking");
+    const [localChecking, setLocalChecking] = useState(false);
+    const [localReady, setLocalReady] = useState(false);
+    useEffect(() => {
+        if (!localPreference) return;
+        let cancelled = false;
+        setLocalStatus("checking");
+        discoverOllamaModels().then(models => {
+            if (!cancelled) setLocalStatus(models.includes(localPreference) ? "connected" : "offline");
+        }).catch(() => { if (!cancelled) setLocalStatus("offline"); });
+        return () => { cancelled = true; };
+    }, [localPreference]);
+    useEffect(() => {
+        let cancelled = false;
+        const refresh = async () => {
+            try {
+                const cfg = await apiFetch("aiprep/browser-ollama/configuration");
+                if (!cancelled) {
+                    setLocalPreference(cfg?.enabled ? cfg.model : null);
+                    setLocalReady(Boolean(cfg?.ready));
+                    setLocalStatus(cfg?.ready ? "connected" : "offline");
+                }
+            } catch {
+                if (!cancelled) setLocalReady(false);
+            }
+        };
+        void refresh();
+        const timer = setInterval(refresh, 10000);
+        return () => { cancelled = true; clearInterval(timer); };
+    }, []);
 
     const recomputeDefaultKey = useCallback((currentRows: LlmKeyRow[]): LlmKeyRow[] => {
         if (currentRows.length === 0) return currentRows;
@@ -488,8 +521,8 @@ export function CandidateLlmKeysPanel({
 
     useEffect(() => {
         const hasActiveKey = rows.some((r) => r.validation_status === "active");
-        onValidationChange?.(hasActiveKey);
-    }, [rows, onValidationChange]);
+        onValidationChange?.(localReady || hasActiveKey);
+    }, [rows, onValidationChange, localPreference, localReady]);
 
     const closeModal = () => {
         setModalOpen(false);
@@ -501,8 +534,8 @@ export function CandidateLlmKeysPanel({
 
     const openAddModal = () => {
         setEditRow(null);
-        setFormProvider("OpenAI");
-        setFormModel(MODELS_BY_PROVIDER.OpenAI[0]);
+        setFormProvider(localPreference ? "Ollama" : "OpenAI");
+        setFormModel(localPreference || MODELS_BY_PROVIDER.OpenAI[0]);
         setFormKey("");
         setFormVoice("no");
         setDetectionResult(null);
@@ -515,7 +548,7 @@ export function CandidateLlmKeysPanel({
         setEditRow(row);
         setFormProvider(provider);
         setFormModel(
-            row.model_name && MODELS_BY_PROVIDER[provider].includes(row.model_name)
+            row.model_name && (provider === "Ollama" || MODELS_BY_PROVIDER[provider].includes(row.model_name))
                 ? row.model_name
                 : MODELS_BY_PROVIDER[provider][0]
         );
@@ -530,8 +563,22 @@ export function CandidateLlmKeysPanel({
         setFormProvider(provider);
         setDynamicModels([]);
         const models = MODELS_BY_PROVIDER[provider] || ["default"];
-        setFormModel(models[0]);
+        setFormModel(models[0] || "");
+        setDetectionResult(null);
+        if (provider === "Ollama") setFormVoice("no");
     }, []);
+
+    useEffect(() => {
+        if (formProvider !== "Ollama" || !modalOpen) return;
+        let cancelled = false;
+        discoverOllamaModels().then(models => {
+            if (!cancelled) {
+                setDynamicModels(models);
+                setFormModel(current => models.includes(current) ? current : (models[0] || ""));
+            }
+        }).catch(() => { if (!cancelled) setDynamicModels([]); });
+        return () => { cancelled = true; };
+    }, [formProvider, modalOpen]);
 
     const runKeyDetection = useCallback(async (keyVal: string, preserveModel?: string) => {
         const trimmed = keyVal.trim();
@@ -774,7 +821,51 @@ export function CandidateLlmKeysPanel({
         }
     };
 
+    const testLocalOllama = async (inference = false): Promise<boolean> => {
+        setAutoDetecting(true);
+        setDetectionResult(null);
+        try {
+            const models = await discoverOllamaModels();
+            setDynamicModels(models);
+            if (!models.includes(formModel)) {
+                setFormModel(models[0] || "");
+                toast.error("Select an installed model and test again.");
+                return false;
+            }
+            if (inference) {
+                const result = await localOllamaChat({
+                    model: formModel, system_prompt: "Return a JSON object with a message field.",
+                    user_prompt: "Say ready.", max_tokens: 128,
+                });
+                const parsed = JSON.parse(result);
+                if (!parsed || typeof parsed.message !== "string" || !parsed.message.trim()) {
+                    throw new Error("Invalid model response.");
+                }
+            }
+            setDetectionResult({provider: "Ollama (Local)", status: "active", message: inference ? "Local JSON inference passed." : "Local connection passed.", models, defaultModel: formModel});
+            toast.success(inference ? "Local model inference passed." : "Connected to local Ollama.");
+            return true;
+        } catch {
+            setDetectionResult({provider: "Ollama (Local)", status: "inactive", message: "Local connection or inference failed."});
+            toast.error("Local Ollama validation failed. Check the service, browser permission and selected model.");
+            return false;
+        } finally { setAutoDetecting(false); }
+    };
+
     const saveKey = async (shouldClose = true) => {
+        if (formProvider === "Ollama") {
+            setFormSaving(true);
+            try {
+                if (!await testLocalOllama(true)) return;
+                await probeBrowserBridge(formModel);
+                setLocalReady(true);
+                setLocalPreference(formModel);
+                toast.success("Local Ollama registered for development assessments.");
+                if (shouldClose) closeModal();
+            } catch { setLocalReady(false); toast.error("Backend browser bridge unavailable. Restart the local backend and validate again."); }
+            finally { setFormSaving(false); }
+            return;
+        }
         const k = formKey.trim();
         const voiceEnabled = formVoice === "yes";
 
@@ -833,13 +924,17 @@ export function CandidateLlmKeysPanel({
                 });
                 toast.success("LLM key updated.");
             } else {
-                let targetProvider = formProvider;
+                let targetProvider: ProviderId = formProvider;
                 let targetModel = formModel;
 
-                // Use validated provider/model when auto-detected
+                // Use the provider/model already validated above.
                 if (detectRes && detectRes.detected_provider && detectRes.detected_provider !== "Unknown") {
                     targetProvider = normalizeProvider(detectRes.detected_provider);
-                    targetModel = detectRes.default_model || detectRes.available_models?.[0] || MODELS_BY_PROVIDER[targetProvider]?.[0] || targetModel;
+                    if (targetProvider === "Ollama" && (detectRes.status !== "active" || !detectRes.available_models?.includes(formModel))) {
+                        toast.error("Select Ollama and validate an installed local model.");
+                        return;
+                    }
+                    targetModel = targetProvider === "Ollama" ? formModel : (detectRes.default_model || detectRes.available_models?.[0] || MODELS_BY_PROVIDER[targetProvider]?.[0] || targetModel);
                 }
 
                 const res = await apiFetch("coderpad/me/llm-keys", {
@@ -894,6 +989,10 @@ export function CandidateLlmKeysPanel({
     };
 
     const validateFormKey = async () => {
+        if (formProvider === "Ollama") {
+            await testLocalOllama(true);
+            return;
+        }
         const k = formKey.trim();
         if (!editRow && !k) {
             toast.error("Enter your API key to validate.");
@@ -1128,6 +1227,13 @@ export function CandidateLlmKeysPanel({
                                     <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
                                         {editRow ? "API key (optional)" : "API key"}
                                     </Label>
+                                {formProvider === "Ollama" ? <div className="min-w-0">
+                                    <Label>Local Ollama URL</Label>
+                                    <Input value={OLLAMA_URL} readOnly className="mt-1 h-9 font-mono text-sm" />
+                                    <Button type="button" variant="outline" disabled={autoDetecting} onClick={() => void testLocalOllama()} className="mt-2">Test Connection</Button>
+                                    <p className="text-xs text-gray-500 mt-1">No API key required. Local development assessments only; keep this browser tab open.</p>
+                                </div> : <div className="min-w-0">
+                                    <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">API key</Label>
                                     <Input
                                         type="password"
                                         value={formKey}
@@ -1177,6 +1283,40 @@ export function CandidateLlmKeysPanel({
                                                 </a>
                                                 , then paste it here.
                                             </p>
+                                        </>
+                                    )}
+
+                                {/* Reserved min-height container for Live Detection & Validation Status */}
+                                <div className="min-h-[56px] flex flex-col justify-center">
+                                    {autoDetecting && (
+                                        <div className="p-2.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
+                                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                            <span>Auto-detecting provider and fetching supported models…</span>
+                                        </div>
+                                    )}
+
+                                    {detectionResult && !autoDetecting && (
+                                        <div
+                                            className={`p-2.5 border rounded-lg text-xs space-y-0.5 ${detectionResult.status === "active"
+                                                    ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+                                                    : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                                                }`}
+                                        >
+                                            <div className="flex items-center gap-2 font-semibold">
+                                                {detectionResult.status === "active" ? (
+                                                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                ) : (
+                                                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                                                )}
+                                                <span>
+                                                    {detectionResult.status === "active"
+                                                        ? `Provider Detected: ${detectionResult.provider}`
+                                                        : `Provider Detection / Validation Error`}
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] opacity-90">
+                                                {detectionResult.message}
+                                            </p>
                                             <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 py-3">
                                                 <div className="space-y-0.5">
                                                     <p className="text-sm font-bold text-gray-900 dark:text-white">
@@ -1200,7 +1340,7 @@ export function CandidateLlmKeysPanel({
                                                     </a>
                                                 </Button>
                                             </div>
-                                        </>
+                                        </div>
                                     )}
                                 </div>
 
@@ -1240,6 +1380,9 @@ export function CandidateLlmKeysPanel({
                                         )}
                                     </div>
                                 )}
+                                </div>
+                                }
+                            </div>
                             </div>
 
                             <DialogFooter className="px-6 py-3 border-t border-gray-100 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/50 flex-row justify-end gap-2 sm:space-x-2">
@@ -1257,7 +1400,7 @@ export function CandidateLlmKeysPanel({
                                     variant="outline"
                                     size="sm"
                                     className="min-w-[7rem]"
-                                    disabled={formSaving || (!editRow && !formKey.trim())}
+                                    disabled={formSaving || autoDetecting || (formProvider !== "Ollama" && !editRow && !formKey.trim()) || (formProvider === "Ollama" && !formModel)}
                                     onClick={() => void validateFormKey()}
                                 >
                                     Validate
@@ -1265,15 +1408,17 @@ export function CandidateLlmKeysPanel({
                                 <Button
                                     type="button"
                                     size="sm"
-                                    disabled={formSaving || (!editRow && !formKey.trim())}
+                                    disabled={formSaving || autoDetecting || (formProvider !== "Ollama" && !editRow && !formKey.trim()) || (formProvider === "Ollama" && !formModel)}
                                     onClick={() => void saveKey()}
                                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold min-w-[7rem]"
                                 >
                                     {formSaving
                                         ? "Saving…"
-                                        : editRow
-                                            ? "Update key"
-                                            : "Save key"}
+                                        : formProvider === "Ollama"
+                                            ? "Save Local Configuration"
+                                            : editRow
+                                                ? "Update key"
+                                                : "Save key"}
                                 </Button>
                             </DialogFooter>
                         </DialogContent>
@@ -1294,6 +1439,35 @@ export function CandidateLlmKeysPanel({
                                 </tr>
                             </thead>
                             <tbody>
+                                {localPreference && (
+                                    <tr className="border-b border-gray-200 dark:border-gray-800">
+                                        <td className="px-4 py-3 font-semibold">Ollama (Local)<div className="text-xs font-normal text-gray-500">{localPreference}</div></td>
+                                        <td className="px-4 py-3"><div className="text-xs font-mono">{OLLAMA_URL}</div><div className="text-xs text-gray-500">No API key required</div></td>
+                                        <td className="px-4 py-3"><span className={localStatus === "connected" ? "text-emerald-600 font-semibold text-xs" : "text-gray-500 text-xs"}>{localStatus === "connected" ? "Connected locally" : localStatus === "checking" ? "Checking…" : "Unavailable"}</span></td>
+                                        <td className="px-4 py-3 text-xs text-gray-500">Browser tab</td>
+                                        <td className="px-4 py-3 text-xs">No</td>
+                                        <td className="px-4 py-3 text-xs text-gray-500">{localReady ? "Local development" : "Validate to activate"}</td>
+                                        <td className="px-4 py-3"><Button type="button" variant="outline" size="sm" disabled={localChecking} onClick={async () => {
+                                            setLocalChecking(true);
+                                            setLocalStatus("checking");
+                                            try {
+                                                const models = await discoverOllamaModels();
+                                                if (!models.includes(localPreference)) throw new Error("Model unavailable");
+                                                const result = JSON.parse(await localOllamaChat({model: localPreference, system_prompt: "Return JSON with a message string.", user_prompt: "Say ready.", max_tokens: 128}));
+                                                if (typeof result?.message !== "string" || !result.message.trim()) throw new Error("Invalid response");
+                                                setLocalStatus("connected");
+                                                await probeBrowserBridge(localPreference);
+                                                setLocalReady(true);
+                                                toast.success("Local Ollama and backend browser bridge verified.");
+                                            } catch { setLocalReady(false); setLocalStatus("offline"); toast.error("Local Ollama validation failed."); }
+                                            finally { setLocalChecking(false); }
+                                        }}>{localChecking ? "Validating…" : "Validate"}</Button></td>
+                                        <td className="px-4 py-3"><div className="flex gap-2">
+                                            <button type="button" title="Edit local model" onClick={openAddModal}><Pencil className="h-4 w-4" /></button>
+                                            <button type="button" title="Remove local configuration" disabled={localChecking} onClick={async () => { try { await apiFetch("aiprep/browser-ollama/configuration", {method:"DELETE"}); setLocalPreference(null); setLocalReady(false); } catch { toast.error("Could not remove backend configuration."); } }}><Trash2 className="h-4 w-4" /></button>
+                                        </div></td>
+                                    </tr>
+                                )}
                                 {loading ? (
                                     <tr>
                                         <td colSpan={8} className="px-4 py-12 text-center text-gray-500">
@@ -1304,7 +1478,7 @@ export function CandidateLlmKeysPanel({
                                 ) : rows.length === 0 ? (
                                     <tr>
                                         <td colSpan={8} className="px-4 py-12 text-center text-gray-500">
-                                            No LLM keys yet. Click Add key to save your first API key.
+                                            {localPreference ? "Local configuration saved. Validate the model to activate development assessments." : "No LLM keys yet. Click Add key to save your first API key."}
                                         </td>
                                     </tr>
                                 ) : (
