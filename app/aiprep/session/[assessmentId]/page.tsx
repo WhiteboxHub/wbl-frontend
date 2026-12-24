@@ -2070,27 +2070,30 @@ function AssessmentSessionPage({
         currentInterimRef.current = '';
       }
 
+      // Submit only speech actually captured from the candidate. Never substitute the
+      // question prompt or a placeholder, otherwise the backend may evaluate non-answer text.
       const rawTranscript =
-        accumulatedTranscriptRef.current.trim() ||
-        liveTranscript.trim() ||
-        questions[currentQuestionIndex]?.question_text ||
-        'Assessment completed.';
+        accumulatedTranscriptRef.current.trim() || liveTranscript.trim();
       const actualTranscript = cleanTechnicalSpeech(rawTranscript);
 
       const finalSegments =
         transcriptSegmentsRef.current.length > 0
-          ? transcriptSegmentsRef.current.map((seg) => ({
-              ...seg,
-              text: cleanTechnicalSpeech(seg.text),
-            }))
-          : [
-            {
-              speaker: 'Candidate',
-              text: actualTranscript,
-              timestamp: '00:00',
-              timestamp_s: 0,
-            },
-          ];
+          ? transcriptSegmentsRef.current
+              .map((seg) => ({
+                ...seg,
+                text: cleanTechnicalSpeech(seg.text),
+              }))
+              .filter((seg) => seg.text)
+          : actualTranscript
+            ? [
+                {
+                  speaker: 'Candidate',
+                  text: actualTranscript,
+                  timestamp: '00:00',
+                  timestamp_s: 0,
+                },
+              ]
+            : [];
 
       // 3. Submit assessment and keep this PUT connection open for SSE progress.
       // The API resolves only after the backend sends a terminal COMPLETED event.
@@ -2109,6 +2112,8 @@ function AssessmentSessionPage({
           total_chunks_uploaded: isAudioOnly ? 0 : (isIntroType ? totalIntroChunksRef.current : (totalChunks || 1)),
           is_final: true,
           client_duration_seconds: totalInterviewDuration,
+          // Backend uses this browser transcript if server-side audio transcription is empty.
+          transcript_text: actualTranscript,
           video_telemetry: isAudioOnly
             ? {}
             : {

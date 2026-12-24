@@ -63,6 +63,7 @@ export interface CandidateSubmitAssessmentRequest {
   total_chunks_uploaded?: number;
   is_final?: boolean;
   client_duration_seconds?: number;
+  transcript_text?: string;
   video_telemetry?: Record<string, unknown>;
   status?: string;
 }
