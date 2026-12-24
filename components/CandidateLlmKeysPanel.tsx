@@ -1224,9 +1224,6 @@ export function CandidateLlmKeysPanel({
                                 </div>
 
                                 <div className="min-w-0">
-                                    <Label className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">
-                                        {editRow ? "API key (optional)" : "API key"}
-                                    </Label>
                                 {formProvider === "Ollama" ? <div className="min-w-0">
                                     <Label>Local Ollama URL</Label>
                                     <Input value={OLLAMA_URL} readOnly className="mt-1 h-9 font-mono text-sm" />
